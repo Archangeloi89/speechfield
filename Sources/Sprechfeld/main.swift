@@ -24,7 +24,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
     _ = Learner.shared
     let session = DictationSession(target: target)
     // The run loop below must own the main thread, so nothing here may be awaited.
-    let myVoice = args.contains("--only-me") ? Voices.shared.me?.print : nil
+    let myVoice = args.contains("--only-me") ? Voices.shared.allowed.map(\.print) : []
     let t0 = Date()
     session.log = { print(String(format: "%5.1fs ", Date().timeIntervalSince(t0)) + $0) }
     session.onEnd = { text, error in print("RESULT: \(text)"); if let error { print("ERROR: \(error)") }
@@ -37,7 +37,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
     if let v = ProcessInfo.processInfo.environment["SPRECHFELD_VOCABULARY"] { Vocabulary.shared.apply(Vocabulary.parse(try String(contentsOfFile: v, encoding: .utf8))) }
     if target == nil { session.discardOutput() }
     session.run(LiveTranscriber(), clean: true, useFull: !args.contains("--nano"),
-                me: myVoice)
+                allowed: myVoice)
     if let m = args.firstIndex(of: "--move"), let pid = pid_t(args[m + 1]) {
         DispatchQueue.global().asyncAfter(deadline: .now() + 7) {
             if case .field(let f) = FieldTarget.current(pid: pid) { print("move: \(session.move(to: f)), again: \(session.move(to: f))") } else { print("move: no field") }
@@ -153,6 +153,49 @@ if CommandLine.arguments.contains("--pill") {
     let again = Overlay {}; again.show(); again.model.state = .init(target: "Notes"); RunLoop.main.run(until: Date().addingTimeInterval(1))
     print("reopened", again.panel.frame, UserDefaults.standard.string(forKey: "pillTopCenter") ?? "not saved")
     UserDefaults.standard.removeObject(forKey: "pillTopCenter"); exit(0)
+}
+// Test mode: conversations between a known and an unknown voice.  Speechfield --gate <folder with one sub-folder per speaker>
+if let i = CommandLine.arguments.firstIndex(of: "--gate") {
+    setvbuf(stdout, nil, _IOLBF, 0)
+    var seed: UInt64 = 7
+    func random(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int(seed >> 33) % n }
+    let root = URL(fileURLWithPath: CommandLine.arguments[i + 1]), fm = FileManager.default
+    var people: [[Float]] = []
+    for d in try fm.contentsOfDirectory(atPath: root.path).sorted() where !d.hasPrefix(".") {
+        let files = (fm.enumerator(at: root.appendingPathComponent(d), includingPropertiesForKeys: nil)!.allObjects as! [URL]).filter { $0.pathExtension == "flac" }.sorted { $0.path < $1.path }
+        people.append(try files.reduce(into: []) { if $0.count < 16000 * 75 { $0 += try FileTranscriber.samples($1) } })
+    }
+    struct Talk { var audio: [Float] = [], mine: [Bool?] = [], me: [Float] = [] }
+    var talks: [Talk] = []
+    for (k, a) in people.enumerated() {
+        var t = Talk(); t.me = VoicePrint.mean(try await VoicePrint.shared.prints(a, (0..<5).map { Double($0) * 3..<Double($0) * 3 + 3 }))
+        let other = people[(k + 1 + random(people.count - 1)) % people.count]
+        var at = [16000 * 16, 16000 * 5]
+        for turn in 0..<12 {
+            let who = turn % 2, n = 16000 + random(16000 * 4), source = who == 0 ? a : other
+            guard at[who] + n < source.count else { break }
+            t.audio += source[at[who]..<(at[who] + n)]; t.mine += [Bool?](repeating: who == 0, count: n); at[who] += n
+            let gap = [0, 3200, 8000, 20000][random(4)]
+            t.audio += (0..<gap).map { _ in Float(random(100) - 50) / 50000 }; t.mine += [Bool?](repeating: nil, count: gap)
+        }
+        talks.append(t)
+    }
+    print("\(talks.count) conversations")
+    typealias T = VoiceGate.Tuning
+    let all: [(String, T)] = [("now", T()), ("never early", T(early: 0)), ("half seconds", T(hop: 8000, early: 0)), ("control", T(sure: -1))]
+    for (name, tuning) in all where CommandLine.arguments.count < i + 3 || name.hasPrefix(CommandLine.arguments[i + 2]) {
+        var kept = [0, 0], total = [0, 0], waited = 0.0, released = 0, prints = 0, early = 0; let clock = Date()
+        for t in talks {
+            var g = VoiceGate(allowed: [t.me]); g.tuning = tuning
+            var out: [Float] = []
+            for s in stride(from: 0, to: t.audio.count, by: 1600) { out += await g.feed(Array(t.audio[s..<min(s + 1600, t.audio.count)]), finished: false) }
+            out += await g.feed([], finished: true)
+            for n in out.indices where abs(t.audio[n]) > 0.004 { if let m = t.mine[n] { total[m ? 0 : 1] += 1; if out[n] != 0 { kept[m ? 0 : 1] += 1 } } }
+            waited += g.waited; released += g.released; prints += g.prints; early += g.early
+        }
+        print(String(format: "%@: own voice lost %.2f%%, other voice through %.2f%%, delay %.2f s, %d prints in %.0f s", name, 100 - 100 * Double(kept[0]) / Double(total[0]), 100 * Double(kept[1]) / Double(total[1]), waited / Double(released) / 16000, prints, Date().timeIntervalSince(clock)) + " kept \(kept) of \(total), early \(early)")
+    }
+    exit(0)
 }
 // Test mode: both models on the same recordings, as tab-separated lines.  Speechfield --compare <file with one path per line>
 if let i = CommandLine.arguments.firstIndex(of: "--compare") {

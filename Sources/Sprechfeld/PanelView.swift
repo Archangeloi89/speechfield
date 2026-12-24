@@ -48,13 +48,15 @@ struct PanelView: View {
                         }
                     }
                 }
-                row("Only my voice") {
-                    Toggle("Only my voice", isOn: Binding(get: { c.onlyMe && voices.me != nil }, set: { on in
-                        c.onlyMe = on
-                        if on, voices.me == nil { close(); after { c.showVoices() } }
+                row("Reduce noise and echo") {
+                    Toggle("Reduce noise and echo", isOn: $c.cancelsPlayback).toggleStyle(.switch).controlSize(.mini).tint(tint)
+                }.help("Removes noise and whatever this Mac is playing. Adds no delay.")
+                row("Only allowed speakers") {
+                    Toggle("Only allowed speakers", isOn: Binding(get: { c.onlyAllowed && !voices.allowed.isEmpty }, set: { on in
+                        c.onlyAllowed = on
+                        if on, voices.allowed.isEmpty { close(); after { c.showVoices() } }
                     })).toggleStyle(.switch).controlSize(.mini).tint(tint)
-                }
-                row("Ignore this Mac’s sound") { Toggle("Ignore sound from this Mac", isOn: $c.cancelsPlayback).toggleStyle(.switch).controlSize(.mini).tint(tint) }
+                }.help("Leaves out everyone else. Choose who is allowed under Voices. The text appears a little later.")
                 row("Skip “um” and repeats") { Toggle("Skip “um” and repeats", isOn: $c.clean).toggleStyle(.switch).controlSize(.mini).tint(tint) }
                 ForEach(c.refused, id: \.name) { Text("\($0.name) is used by another app").font(.caption).foregroundStyle(.orange) }
             }

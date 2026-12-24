@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 import FluidAudio
 
@@ -7,7 +8,7 @@ actor LiveTranscriber {
     private var models: CoherePipeline.LoadedModels?
     private var loading: Task<CoherePipeline.LoadedModels, Error>?
     private let pipeline = CoherePipeline()
-    private(set) var fullPasses = 0, nanoPasses = 0
+    private(set) var fullPasses = 0, nanoPasses = 0, restedSeconds = 0.0, rescues = 0
 
     static var modelDirectory: URL {
         if let p = ProcessInfo.processInfo.environment["SPRECHFELD_NANO"] { return URL(fileURLWithPath: p) }
@@ -32,7 +33,7 @@ actor LiveTranscriber {
     struct Update { let commit: String; let tentative: String; var complete = false }
 
     /// Runs until `source` is finished and drained.
-    func run(source: AudioBuffer16k, clean: Bool, useFull: Bool, me: [Float]?,
+    func run(source: AudioBuffer16k, clean: Bool, useFull: Bool, allowed: [[Float]],
              onUpdate: @escaping @Sendable (Update) -> Void) async throws {
         if useFull { Task { try? await FullModel.shared.load() } }
         func read(_ audio: [Float]) async throws -> String {
@@ -56,8 +57,8 @@ actor LiveTranscriber {
                 audio: audio, models: try await load(), language: nil,
                 transcriptMode: clean ? .clean : .verbatim).text
         }
-        fullPasses = 0; nanoPasses = 0
-        var gate = me.map(VoiceGate.init(me:))
+        fullPasses = 0; nanoPasses = 0; restedSeconds = 0; rescues = 0
+        var gate = allowed.isEmpty ? nil : VoiceGate(allowed: allowed)
         // The Neural Engine is about twice as fast, so it may look more often.
         let rate = 16000, step = useFull ? rate * 2 / 5 : rate / 4
         var committer = WordCommitter()
@@ -65,12 +66,33 @@ actor LiveTranscriber {
         var seen = 0                      // samples in the window at the last pass
         var lastWords: [String] = []
         var unchanged = 0                 // samples since the words last changed
+        var ear = Ear(), lastText = ""
+        var held: [Float] = []            // the last second of a pause, in case speech follows
+        var resting = false               // everything said is written
+        var paused = 0                    // samples of the pause that were left out of the window
+        var changedAt = 0, loudAtChange = 0   // where in the window the words last changed
         var flush = false                 // write everything said so far, then go on
         while true {
             var (fresh, finished, wanted) = source.take()
             if wanted { flush = true }
             if gate != nil { fresh = await gate!.feed(fresh, finished: finished || flush) }
-            window += fresh
+            // Nothing new to read in a pause: the models rest until something is audible again.
+            let audible = ear.hears(fresh)
+            if resting, !audible {
+                held = (held + fresh).suffix(rate); restedSeconds += Double(fresh.count) / Double(rate)
+                paused += fresh.count
+                let old = window.count + paused > rate * 20 && !lastWords.isEmpty
+                if !finished && !flush && !old { try await Task.sleep(for: .milliseconds(60)); continue }
+                if old, !finished, !flush {
+                    // After a pause the next words get a window of their own; models tend to skip speech after a long gap.
+                    let commit = committer.update(lastText, settled: true, closing: true, final: false)
+                    onUpdate(Update(commit: commit, tentative: ""))
+                    window = []; seen = 0; unchanged = 0; lastWords = []; lastText = ""; paused = 0; changedAt = 0; loudAtChange = ear.loud
+                    continue
+                }
+            } else {
+                paused = 0
+                window += held + fresh; held = []; resting = false }
             if !finished && !flush && window.count - seen < step {
                 try await Task.sleep(for: .milliseconds(40)); continue
             }
@@ -81,29 +103,35 @@ actor LiveTranscriber {
                 let cut = Self.quietest(window, from: rate * 24, to: cap)
                 rest = Array(window[cut...]); window = Array(window[..<cut])
             }
+            let text = resting ? lastText : window.count < rate / 5 || lastWords.isEmpty && Self.isDigitalSilence(window) ? "" : try await read(window)
+            let words = WordCommitter.words(text).map(WordCommitter.norm)
+            if words != lastWords { changedAt = window.count; loudAtChange = ear.loud }
+            // Speech is audible but no words come: the model skipped it, so that part is read again by itself.
+            else if rest.isEmpty, !words.isEmpty, ear.loud - loudAtChange > rate * 8 / 5, changedAt < window.count {
+                rest = Array(window[max(0, changedAt - rate / 10)...]); rescues += 1
+            }
             let forced = !rest.isEmpty
             let last = finished && !forced, complete = (finished || flush) && !forced
-            let text = window.count < rate / 5 || lastWords.isEmpty && Self.isDigitalSilence(window) ? "" : try await read(window)
-            let words = WordCommitter.words(text).map(WordCommitter.norm)
             unchanged = words == lastWords ? unchanged + window.count - seen : 0
-            lastWords = words; seen = window.count
+            lastWords = words; lastText = text; seen = window.count
             let settled = unchanged >= rate * 4 / 5
             let long = window.count > rate * 20 && settled || window.count > rate * 26 && unchanged >= step
             let closing = complete || forced || (long && !words.isEmpty)
             let commit = committer.update(text, settled: settled, closing: closing, final: complete)
             onUpdate(Update(commit: commit, tentative: committer.tentative, complete: complete))
             if last { return }
+            resting = settled && !words.isEmpty || words.isEmpty && ear.quiet > rate * 3 / 5
             if complete { flush = false }
             if closing {
-                window = rest; seen = 0; unchanged = 0; lastWords = []
+                window = rest; seen = 0; unchanged = 0; lastWords = []; lastText = ""; changedAt = 0; loudAtChange = ear.loud; if !rest.isEmpty { resting = false }
             } else if words.isEmpty, window.count > rate * 3 {
-                window = Array(window.suffix(rate)); seen = window.count
+                window = Array(window.suffix(rate)); seen = window.count; changedAt = min(changedAt, seen)
             }
         }
     }
 
     /// Only true silence skips the model; anything a microphone could have picked up is read.
-    private static func isDigitalSilence(_ x: [Float]) -> Bool { !x.contains { abs($0) > 0.0008 } }
+    private static func isDigitalSilence(_ x: [Float]) -> Bool { vDSP.maximumMagnitude(x) <= 0.0008 }
 
     private static func quietest(_ x: [Float], from: Int, to: Int) -> Int {
         let n = 1600
@@ -116,6 +144,25 @@ actor LiveTranscriber {
     }
 }
 
+/// Tells a pause from sound, measured against the room's own noise. When in doubt, it hears something.
+struct Ear {
+    private var floor: Float = 0.0005, run = 0, rest: [Float] = []
+    private(set) var loud = 0                 // samples of sound so far
+    private(set) var quiet = 0                // samples since the last sound
+    mutating func hears(_ x: [Float]) -> Bool {
+        rest += x
+        var heard = false, i = 0
+        while i + 320 <= rest.count {
+            let level = rest.withUnsafeBufferPointer { vDSP.rootMeanSquare($0[i..<(i + 320)]) }; i += 320
+            if level > max(0.0012, floor * 2.5) { run += 1 } else { run = 0 }
+            if run >= 2 { heard = true; quiet = 0; loud += 320 } else { quiet += 320 }
+            floor = level < floor ? max(level, 0.0001) : min(floor * 1.002, level)
+        }
+        rest.removeFirst(i)
+        return heard
+    }
+}
+
 /// Thread-safe hand-over from the audio thread to the transcriber.
 final class AudioBuffer16k: @unchecked Sendable {
     private let lock = NSLock()
@@ -124,7 +171,7 @@ final class AudioBuffer16k: @unchecked Sendable {
     private var _level: Float = 0
     var level: Float { lock.withLock { _level } }
     func append(_ s: [Float]) {
-        let rms = s.isEmpty ? 0 : (s.reduce(0) { $0 + $1 * $1 } / Float(s.count)).squareRoot()
+        let rms = s.isEmpty ? 0 : vDSP.rootMeanSquare(s)
         lock.withLock { samples += s; _level = rms }
     }
     func finish() { lock.withLock { done = true } }

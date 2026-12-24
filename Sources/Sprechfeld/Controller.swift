@@ -12,8 +12,8 @@ import SwiftUI
     @Published private(set) var refused: [Shortcut] = []
     @Published private(set) var needsAccessibility = !AXIsProcessTrusted()
     @Published private(set) var needsMicrophone = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
-    @Published var useFull: Bool { didSet { prefs.set(useFull, forKey: "useFull"); if useFull { warmUp() } } }
-    @Published var onlyMe: Bool { didSet { prefs.set(onlyMe, forKey: "onlyMe"); if onlyMe { Task { try? await VoicePrint.shared.load() } } } }
+    @Published var useFull: Bool { didSet { prefs.set(useFull, forKey: "useFull"); if useFull { warmUp() } else { FullModel.shared.unloadIfIdle(for: 0) } } }
+    @Published var onlyAllowed: Bool { didSet { prefs.set(onlyAllowed, forKey: "onlyMe"); if onlyAllowed { Task { try? await VoicePrint.shared.load() } } } }
     @Published var cancelsPlayback: Bool { didSet { prefs.set(cancelsPlayback, forKey: "cancelsPlayback"); readyMicrophone() } }
     @Published var clean: Bool { didSet { prefs.set(clean, forKey: "clean") } }
     @Published var microphoneUID: String { didSet { prefs.set(microphoneUID, forKey: "microphone"); readyMicrophone() } }
@@ -38,7 +38,7 @@ import SwiftUI
 
     init() {
         useFull = prefs.object(forKey: "useFull") as? Bool ?? true
-        onlyMe = prefs.bool(forKey: "onlyMe")
+        onlyAllowed = prefs.bool(forKey: "onlyMe")
         cancelsPlayback = prefs.object(forKey: "cancelsPlayback") as? Bool ?? true
         clean = prefs.object(forKey: "clean") as? Bool ?? true
         microphoneUID = prefs.string(forKey: "microphone") ?? ""
@@ -50,16 +50,17 @@ import SwiftUI
         HotKeys.shared.onPress = { [weak self] in self?.press() }
         registerShortcuts(); refresh()
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+        let idle = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { if self?.session == nil { FullModel.shared.unloadIfIdle(for: 600) } }
         }
+        idle.tolerance = 30
         Task {
             _ = await Microphone.requestAccess(); refresh()
             do { try await transcriber.load() }
             catch { overlay.notice("The speech model could not be loaded: \(error.localizedDescription)", seconds: 10) }
             if useFull { try? await FullModel.shared.load() }
             preparing = false
-            if onlyMe { try? await VoicePrint.shared.load() }
+            if onlyAllowed { try? await VoicePrint.shared.load() }
         }
     }
 
@@ -123,13 +124,13 @@ import SwiftUI
                 else if let error { self.overlay.notice("Dictation stopped: \(error.localizedDescription)", seconds: 8) } else { self.overlay.close() }
             }
         }
-        levelTimer = .scheduledTimer(withTimeInterval: 0.07, repeats: true) { [weak self, weak s] _ in
+        levelTimer = .scheduledTimer(withTimeInterval: 0.09, repeats: true) { [weak self, weak s] _ in
             MainActor.assumeIsolated { self?.overlay.model.push(s?.audio.level ?? 0) }
         }
         // Return first completes the text, then sends it.
         let key = ReturnKey { [weak s] in s?.returnPressed(held: true) }
         if key.start() { returnKey = key }
-        s.run(transcriber, clean: clean, useFull: useFull, me: onlyMe ? Voices.shared.me?.print : nil)
+        s.run(transcriber, clean: clean, useFull: useFull, allowed: onlyAllowed ? Voices.shared.allowed.map(\.print) : [])
         DispatchQueue.main.async { self.refresh() }
     }
 

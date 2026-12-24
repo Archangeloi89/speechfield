@@ -3,7 +3,10 @@ import FluidAudio
 
 /// One dictation: from the first hotkey press until the text has been delivered.
 final class DictationSession: @unchecked Sendable {
-    struct State { var target: String?; var pid: pid_t?; var tentative = ""; var waiting = 0; var listening = true; var searching = false; var field: FieldTarget? }
+    struct State: Equatable { static func == (a: State, b: State) -> Bool { a.target == b.target && a.pid == b.pid && a.waiting == b.waiting && a.listening == b.listening && a.searching == b.searching && a.field === b.field }
+        var target: String?; var pid: pid_t?; var tentative = ""; var waiting = 0; var listening = true; var searching = false; var field: FieldTarget? }
+    /// What the interface shows; the text itself is not part of it.
+    private var shown: State?                 // writer queue
     struct PasswordField: LocalizedError { var errorDescription: String? { "Speechfield does not write into password fields" } }
 
     let id = UUID()
@@ -39,7 +42,7 @@ final class DictationSession: @unchecked Sendable {
         }
     }
 
-    func run(_ transcriber: LiveTranscriber, clean: Bool, useFull: Bool, me: [Float]? = nil) {
+    func run(_ transcriber: LiveTranscriber, clean: Bool, useFull: Bool, allowed: [[Float]] = []) {
         writer.async {
             if let t = self.target { self.remember(t) } else if !self.discards {
                 // The microphone is already on while the field is looked up.
@@ -55,7 +58,7 @@ final class DictationSession: @unchecked Sendable {
         Task {
             var failure: Error?
             do {
-                try await transcriber.run(source: audio, clean: clean, useFull: useFull, me: me) { [weak self] u in
+                try await transcriber.run(source: audio, clean: clean, useFull: useFull, allowed: allowed) { [weak self] u in
                     self?.writer.async {
                         guard let self else { return }
                         self.outbox += u.commit; self.transcript += u.commit
@@ -71,7 +74,7 @@ final class DictationSession: @unchecked Sendable {
                 }
             } catch { failure = error }
             let full = await transcriber.fullPasses, nano = await transcriber.nanoPasses
-            log?("passes: \(full) full, \(nano) nano")
+            let rested = await transcriber.restedSeconds, rescues = await transcriber.rescues; log?("passes: \(full) full, \(nano) nano, rested \(String(format: "%.1f", rested)) s, \(rescues) reread")
             writer.async { self.transcribed = true; self.state.tentative = ""; self.failure = failure; self.deliver() }
         }
     }
@@ -187,5 +190,5 @@ final class DictationSession: @unchecked Sendable {
         return true
     }
 
-    private func publish() { state.pid = cancelled ? nil : target?.pid; state.field = cancelled ? nil : target; let s = state; DispatchQueue.main.async { self.onState?(s) } }
+    private func publish() { state.pid = cancelled ? nil : target?.pid; state.field = cancelled ? nil : target; let s = state; guard s != shown else { return }; shown = s; DispatchQueue.main.async { self.onState?(s) } }
 }

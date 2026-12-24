@@ -1,7 +1,7 @@
 import AppKit
 import ApplicationServices
 
-/// A thin red frame around the text field that receives the dictation. It lies directly on that field's window,
+/// A quiet frame around the text field that receives the dictation. It lies directly on that field's window,
 /// so other windows cover it, and it lets every click through.
 @MainActor final class FieldOutline {
     private struct Place: Equatable { var rect: CGRect, window: UInt32, level: Int }
@@ -11,13 +11,14 @@ import ApplicationServices
     private var clips: [AXUIElement] = []       // queue
     private var timer: Timer?
     private var busy = false
+    private var last: Place?, calm = 0, tick = 0
 
     init() {
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false
         panel.ignoresMouseEvents = true; panel.hidesOnDeactivate = false; panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        let v = NSView(); v.wantsLayer = true; v.layer?.borderWidth = 2; v.layer?.borderColor = NSColor.systemRed.cgColor
+        let v = NSView(); v.wantsLayer = true; v.layer?.borderWidth = 1.5; v.layer?.borderColor = NSColor(srgbRed: 0.27, green: 0.62, blue: 0.62, alpha: 0.65).cgColor
         v.setAccessibilityHidden(true); panel.contentView = v
     }
 
@@ -32,7 +33,9 @@ import ApplicationServices
     }
 
     private func look() {
-        guard !busy, let f = field else { return }
+        // A field that stays where it is needs fewer looks.
+        tick += 1
+        guard !busy, calm < 10 || tick % 4 == 0, let f = field else { return }
         busy = true
         let own = panel.windowNumber
         queue.async {
@@ -42,6 +45,7 @@ import ApplicationServices
     }
 
     private func show(_ p: Place?, _ onTop: Bool) {
+        calm = p == last && onTop ? calm + 1 : 0; last = p
         guard let p, let top = NSScreen.screens.first?.frame.maxY else { return panel.orderOut(nil) }
         let r = NSRect(x: p.rect.minX, y: top - p.rect.maxY, width: p.rect.width, height: p.rect.height)
         if panel.frame != r { panel.setFrame(r, display: true); panel.contentView?.layer?.cornerRadius = min(8, r.height / 2) }

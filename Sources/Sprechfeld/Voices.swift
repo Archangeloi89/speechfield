@@ -6,6 +6,8 @@ struct Voice: Codable, Identifiable, Equatable {
     var name: String
     var print: [Float]
     var isMe = false
+    var allowed: Bool?        // may dictate while “Only allowed speakers” is on
+    var isAllowed: Bool { allowed ?? isMe }
 }
 
 /// The voices this Mac knows. Biometric data: a private local file, never synced.
@@ -17,6 +19,8 @@ struct Voice: Codable, Identifiable, Equatable {
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Speechfield/Voices.json")
     }()
     var me: Voice? { known.first(where: \.isMe) }
+    var allowed: [Voice] { known.filter(\.isAllowed) }
+    func allow(_ id: UUID, _ on: Bool) { if let i = known.firstIndex(where: { $0.id == id }) { known[i].allowed = on; save() } }
 
     private init() { if let d = try? Data(contentsOf: file) { known = (try? JSONDecoder().decode([Voice].self, from: d)) ?? [] } }
 
@@ -25,10 +29,10 @@ struct Voice: Codable, Identifiable, Equatable {
         save()
     }
     /// Naming a voice that already has this name makes the existing profile broader.
-    func learn(_ name: String, _ print: [Float]) {
+    func learn(_ name: String, _ print: [Float], allowed: Bool? = nil) {
         if let i = known.firstIndex(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
-            known[i].print = VoicePrint.mean([known[i].print, print])
-        } else { known.append(Voice(name: name, print: print)) }
+            known[i].print = VoicePrint.mean([known[i].print, print]); if let allowed { known[i].allowed = allowed }
+        } else { known.append(Voice(name: name, print: print, allowed: allowed)) }
         save()
     }
     func rename(_ id: UUID, _ name: String) { if let i = known.firstIndex(where: { $0.id == id }), !name.isEmpty { known[i].name = name; save() } }
@@ -42,7 +46,7 @@ struct Voice: Codable, Identifiable, Equatable {
     }
 }
 
-/// Records the user's own voice once.
+/// Records a voice once: the user's own, or that of someone else who may dictate.
 @MainActor final class Enrollment: ObservableObject {
     @Published private(set) var seconds: Double?       // speech collected; nil when not recording
     @Published private(set) var problem: String?
@@ -51,9 +55,10 @@ struct Voice: Codable, Identifiable, Equatable {
     private var buffer = AudioBuffer16k()
     private var speech: [Float] = []
     private var timer: Timer?
+    private(set) var person: String?
 
-    func start(microphoneUID: String) {
-        problem = nil; speech = []; buffer = AudioBuffer16k()
+    func start(_ person: String? = nil, microphoneUID: String) {
+        self.person = person; problem = nil; speech = []; buffer = AudioBuffer16k()
         microphone.deviceUID = microphoneUID.isEmpty ? nil : microphoneUID
         do { try microphone.start(into: buffer) } catch { problem = error.localizedDescription; return }
         seconds = 0
@@ -69,7 +74,7 @@ struct Voice: Codable, Identifiable, Equatable {
         }
         seconds = Double(speech.count) / 16000
         guard seconds! >= Self.goal else { return }
-        let audio = speech
+        let audio = speech, person = person
         cancel()
         Task {
             do {
@@ -77,7 +82,7 @@ struct Voice: Codable, Identifiable, Equatable {
                 let mean = VoicePrint.mean(v)
                 // Every part has to sound like the same person.
                 guard v.allSatisfy({ VoicePrint.similarity($0, mean) > 0.6 }) else { problem = "Something else was audible. Please try again in a quiet moment."; return }
-                Voices.shared.learnMe(mean)
+                if let person { Voices.shared.learn(person, mean, allowed: true) } else { Voices.shared.learnMe(mean) }
             } catch { problem = error.localizedDescription }
         }
     }
@@ -89,12 +94,13 @@ struct VoicesView: View {
     @ObservedObject var jobs = Recordings.shared
     @StateObject private var enrollment = Enrollment()
     @State private var names: [UUID: String] = [:]
+    @State private var newcomer = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if let s = enrollment.seconds {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Read this aloud in your normal voice").fontWeight(.semibold)
+                    Text(enrollment.person.map { "\($0), please read this aloud in your normal voice" } ?? "Read this aloud in your normal voice").fontWeight(.semibold)
                     Text("Heute ist ein guter Tag, um etwas Neues auszuprobieren. I often switch between German and English, manchmal mitten im Satz. Der Zug fährt um halb acht, and I still need to pack my bag. Danach trinke ich einen Kaffee und schreibe die ersten Zeilen.")
                         .font(.title3).fixedSize(horizontal: false, vertical: true)
                     HStack { ProgressView(value: min(s, Enrollment.goal), total: Enrollment.goal); Button("Cancel") { enrollment.cancel() } }
@@ -103,7 +109,7 @@ struct VoicesView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(voices.me == nil ? "Teach Speechfield your voice" : "Your voice is saved").fontWeight(.semibold)
-                        Text(enrollment.problem ?? "Takes 15 seconds. Needed for “Only my voice”.").font(.callout).foregroundStyle(enrollment.problem == nil ? Color.secondary : .orange)
+                        Text(enrollment.problem ?? "Takes 15 seconds. Needed for “Only allowed speakers”.").font(.callout).foregroundStyle(enrollment.problem == nil ? Color.secondary : .orange)
                     }
                     Spacer()
                     Button(voices.me == nil ? "Record" : "Record again") { enrollment.start(microphoneUID: c.microphoneUID) }.disabled(c.dictating)
@@ -126,11 +132,13 @@ struct VoicesView: View {
             }
             Divider()
             if voices.known.isEmpty {
-                Text("Transcribe a recording to name the people in it").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                Text("Voices you save appear here").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
+                Text("Allowed to dictate").fontWeight(.semibold)
                 ScrollView {
                     ForEach(voices.known) { v in
                         HStack {
+                            Toggle("Allow \(v.name) to dictate", isOn: Binding(get: { v.isAllowed }, set: { voices.allow(v.id, $0) })).labelsHidden().toggleStyle(.checkbox)
                             Image(systemName: v.isMe ? "person.crop.circle.fill" : "person.crop.circle").foregroundStyle(.secondary)
                             TextField("Name", text: Binding(get: { v.name }, set: { voices.rename(v.id, $0) })).textFieldStyle(.plain)
                             Button { voices.remove(v.id) } label: { Image(systemName: "trash") }.buttonStyle(.borderless).accessibilityLabel("Forget \(v.name)")
@@ -138,9 +146,18 @@ struct VoicesView: View {
                     }
                 }
             }
+            HStack {
+                TextField("Name of another person", text: $newcomer).textFieldStyle(.roundedBorder).onSubmit(add)
+                Button("Record voice", action: add).disabled(c.dictating || enrollment.seconds != nil || newcomer.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
             Text("Voice profiles stay on this Mac. Ask friends before you save theirs.").font(.caption).foregroundStyle(.secondary)
         }
         .padding(18).frame(minWidth: 480, minHeight: 400).onDisappear { enrollment.cancel() }
+    }
+    private func add() {
+        let n = newcomer.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty, !c.dictating, enrollment.seconds == nil else { return }
+        enrollment.start(n, microphoneUID: c.microphoneUID); newcomer = ""
     }
     private func name(_ u: Recordings.Unknown) {
         let n = (names[u.id] ?? "").trimmingCharacters(in: .whitespaces)

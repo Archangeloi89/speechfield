@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 final class OverlayModel: ObservableObject {
@@ -84,7 +85,7 @@ final class Overlay {
             self.anchor = NSPoint(x: self.panel.frame.midX, y: self.panel.frame.maxY)
             UserDefaults.standard.set(NSStringFromPoint(self.anchor), forKey: self.key)
         }
-        watch.append(model.objectWillChange.sink { [weak self] in for wait in [0, 0.06] { DispatchQueue.main.asyncAfter(deadline: .now() + wait) { self?.fit() } } })
+        watch.append(model.$state.map { _ in }.merge(with: model.$notice.map { _ in }).sink { [weak self] in for wait in [0, 0.06] { DispatchQueue.main.asyncAfter(deadline: .now() + wait) { self?.fit() } } })
     }
 
     /// The middle of the top edge stays put while the pill changes its width.

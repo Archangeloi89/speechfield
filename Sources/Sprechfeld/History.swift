@@ -27,7 +27,7 @@ import SwiftUI
             entries[i].text = text; if let app { entries[i].app = app }
         } else { entries.insert(Entry(id: id, app: app ?? "", text: text), at: 0) }
         if entries.count > Self.limit { entries.removeLast(entries.count - Self.limit) }
-        save()
+        saveSoon()
     }
     func remove(_ id: UUID) { entries.removeAll { $0.id == id }; save() }
     func removeAll() { entries = []; save() }
@@ -37,7 +37,15 @@ import SwiftUI
         return words.isEmpty ? entries : entries.filter { e in words.allSatisfy { e.text.localizedStandardContains($0) || e.app.localizedStandardContains($0) } }
     }
 
+    private var due: DispatchWorkItem?
+    /// While someone speaks the text changes several times a second, so the file follows every two seconds.
+    private func saveSoon() {
+        guard due == nil else { return }
+        let w = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.save() } }
+        due = w; DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: w)
+    }
     private func save() {
+        due?.cancel(); due = nil
         let snapshot = entries, file = file
         Self.disk.async {
             guard let d = try? JSONEncoder().encode(snapshot) else { return }
@@ -46,7 +54,7 @@ import SwiftUI
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         }
     }
-    func flush() { Self.disk.sync {} }
+    func flush() { if due != nil { save() }; Self.disk.sync {} }
 }
 
 struct HistoryView: View {

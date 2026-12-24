@@ -1,3 +1,4 @@
+import Accelerate
 import AppKit
 import AVFoundation
 import CoreAudio
@@ -140,7 +141,7 @@ final class Microphone {
         guard let from = b.floatChannelData, let out = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: b.frameLength) else { return nil }
         out.frameLength = b.frameLength
         let step = b.stride
-        for i in 0..<Int(b.frameLength) { out.floatChannelData![0][i] = from[0][i * step] }
+        cblas_scopy(Int32(b.frameLength), from[0], Int32(step), out.floatChannelData![0], 1)
         return out
     }
 

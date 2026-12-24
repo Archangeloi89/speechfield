@@ -1,3 +1,4 @@
+import Accelerate
 import CoreML
 import FluidAudio
 import Foundation
@@ -36,7 +37,7 @@ actor VoicePrint {
         let n = v.reduce(0) { $0 + $1 * $1 }.squareRoot()
         return n > 0 ? v.map { $0 / n } : v
     }
-    static func similarity(_ a: [Float], _ b: [Float]) -> Float { a.count == b.count ? zip(a, b).reduce(0) { $0 + $1.0 * $1.1 } : -1 }
+    static func similarity(_ a: [Float], _ b: [Float]) -> Float { a.count == b.count ? vDSP.dot(a, b) : -1 }
     static func mean(_ v: [[Float]]) -> [Float] {
         guard var s = v.first else { return [] }
         for x in v.dropFirst() where x.count == s.count { for i in s.indices { s[i] += x[i] } }
