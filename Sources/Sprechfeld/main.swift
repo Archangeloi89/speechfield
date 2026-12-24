@@ -44,7 +44,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
         }
     }
     if let r = args.firstIndex(of: "--return"), let at = Double(args[r + 1]) {
-        DispatchQueue.global().asyncAfter(deadline: .now() + at) { print("Return pressed"); session.returnPressed(held: true) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + at) { print("Return pressed"); session.returnPressed(held: true, args.contains("--shift") ? .maskShift : []) }
     }
     Thread.detachNewThread {
         for s in stride(from: 0, to: samples.count, by: 800) {
@@ -217,9 +217,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--compare") {
 //   Speechfield --test-update <app to replace> <folder with zip and SHA256SUMS.txt> <version> <build> [--unnotarized]
 if let i = CommandLine.arguments.firstIndex(of: "--test-update") {
     let a = CommandLine.arguments, app = URL(fileURLWithPath: a[i + 1]), folder = URL(fileURLWithPath: a[i + 2]), name = "Speechfield-\(a[i + 3])-\(a[i + 4]).zip"
-    var assets: [String: URL] = [:]
-    for f in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) { assets[f.lastPathComponent] = f }
-    let r = Updater.Release(version: a[i + 3], build: a[i + 4], page: folder, zip: folder.appendingPathComponent(name), zipName: name, sums: folder.appendingPathComponent("SHA256SUMS.txt"), info: nil, assets: assets)
+    let r = Updater.Release(version: a[i + 3], build: a[i + 4], page: folder, zip: folder.appendingPathComponent(name), zipName: name, sums: folder.appendingPathComponent("SHA256SUMS.txt"), info: nil)
     let t = Date(), current = Bundle(url: app)?.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
     do {
         let s = try await Updater.prepare(r, into: app, current: current, needsNotarization: !a.contains("--unnotarized")) { print("  " + $0) }
@@ -228,10 +226,30 @@ if let i = CommandLine.arguments.firstIndex(of: "--test-update") {
     } catch { print("REFUSED: \(error.localizedDescription)") }
     exit(0)
 }
+// Test mode: changing the main shortcut. Leaves the saved one as it was.
+if CommandLine.arguments.contains("--main-shortcut") {
+    let d = UserDefaults.standard, keep = d.data(forKey: "mainShortcut"), more = d.data(forKey: "extraShortcuts"), c = Controller()
+    let f = Shortcut(keyCode: 80, modifiers: 0, name: "F19"), mouse = Shortcut(.init(media: false, code: 3, modifiers: 0, device: nil, mouse: true))
+    for s in [f, mouse, .optionSpace] {
+        c.setMain(s); let again = Controller()
+        print("main:", c.shortcut.name, "| after a restart:", again.shortcut.name, "| refused:", c.refused.map(\.name), "| others:", c.extras.map(\.name))
+    }
+    d.set(keep, forKey: "mainShortcut"); d.set(more, forKey: "extraShortcuts"); d.synchronize(); exit(0)
+}
+// Test mode: downloads the models.  SPRECHFELD_MODELS=<folder> Speechfield --fetch-models [part]
+if let i = CommandLine.arguments.firstIndex(of: "--fetch-models") {
+    let names = CommandLine.arguments.count > i + 1 ? [CommandLine.arguments[i + 1]] : Models.list.map(\.name)
+    for n in names {
+        let t = Date()
+        do { try await Models.fetch(Models.part(n)) { print("  " + $0) }; print(String(format: "FETCHED %@ in %.0f s", n, Date().timeIntervalSince(t))) }
+        catch { print("FAILED \(n): \(error.localizedDescription)"); exit(1) }
+    }
+    exit(0)
+}
 // Test mode: which releases are offered.  Speechfield --test-release <file with GitHub's answer> <current build>
 if let i = CommandLine.arguments.firstIndex(of: "--test-release") {
     let r = Updater.release(from: try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[i + 1])), newerThan: CommandLine.arguments[i + 2])
-    print(r.map { "offered: \($0.version) build \($0.build), \($0.zip.absoluteString), \($0.assets.count) files" } ?? "nothing offered"); exit(0)
+    print(r.map { "offered: \($0.version) build \($0.build), \($0.zip.absoluteString)" } ?? "nothing offered"); exit(0)
 }
 // Test mode: how soon after a press sound arrives. Reports timings only.
 if CommandLine.arguments.contains("--mic") {

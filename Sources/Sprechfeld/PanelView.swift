@@ -3,6 +3,7 @@ import SwiftUI
 /// The panel under the menu bar icon.
 struct PanelView: View {
     @ObservedObject private var updater = Updater.shared
+    @ObservedObject private var models = Models.shared
     @ObservedObject var c: Controller
     @ObservedObject private var voices = Voices.shared
     @ObservedObject private var recordings = Recordings.shared
@@ -20,7 +21,7 @@ struct PanelView: View {
                     Image(systemName: c.dictating ? "stop.fill" : "mic.fill")
                     Text(c.dictating ? "Stop dictation" : "Start dictation").fontWeight(.semibold)
                     Spacer()
-                    Text("⌥ Space").font(.callout).opacity(0.75)
+                    Text(c.shortcut.name).font(.callout).opacity(0.75).lineLimit(1)
                 }
                 .padding(.horizontal, 14).frame(height: 42).foregroundStyle(.white)
                 .background(c.dictating ? Color.red : tint, in: RoundedRectangle(cornerRadius: 10))
@@ -32,8 +33,8 @@ struct PanelView: View {
                     engine("GPU", "Best accuracy", "cpu.fill", full: true)
                     engine("Neural Engine", "Faster, low power", "leaf.fill", full: false)
                 }
-                if c.preparing {
-                    HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Preparing the speech model") }
+                if let s = models.status ?? (c.preparing ? "Preparing the speech model" : nil) {
+                    HStack(spacing: 6) { ProgressView().controlSize(.mini); Text(s).monospacedDigit() }
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -98,7 +99,10 @@ struct PanelView: View {
                 Spacer()
                 Menu {
                     Section("Shortcuts") {
-                        Text("⌥ Space")
+                        Menu(c.shortcut.name) {
+                            Button("Change…") { close(); after { c.recordShortcut(main: true) } }
+                            if c.shortcut != .optionSpace { Button("Reset to ⌥ Space") { c.setMain(.optionSpace) } }
+                        }
                         ForEach(c.extras, id: \.name) { s in Menu(s.name) { Button("Remove") { c.remove(s) } } }
                         Button("Add shortcut…") { close(); after { c.recordShortcut() } }
                     }

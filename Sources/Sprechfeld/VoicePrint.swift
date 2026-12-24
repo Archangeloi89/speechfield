@@ -11,13 +11,16 @@ actor VoicePrint {
 
     static var directory: URL {
         if let p = ProcessInfo.processInfo.environment["SPRECHFELD_VOICES"] { return URL(fileURLWithPath: p) }
-        return Bundle.main.resourceURL!.appendingPathComponent("voices")
+        return Models.folder("voices")
     }
+
+    static var isInstalled: Bool { FileManager.default.fileExists(atPath: directory.path) }
 
     func load() async throws { _ = try await ready() }
 
     private func ready() async throws -> OfflineDiarizerManager {
         if let manager { return manager }
+        guard Self.isInstalled else { throw Models.Failure("The speaker model is still downloading.") }
         if loading == nil { loading = Task { try await OfflineDiarizerModels.load(from: Self.directory) } }
         let models: OfflineDiarizerModels
         do { models = try await loading!.value } catch { loading = nil; throw error }

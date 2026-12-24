@@ -18,11 +18,14 @@ final class FullModel: @unchecked Sendable {
 
     static var file: URL {
         if let p = ProcessInfo.processInfo.environment["SPRECHFELD_FULL"] { return URL(fileURLWithPath: p) }
-        return Bundle.main.resourceURL!.appendingPathComponent("cohere-transcribe-2.0-Q4_K_M.gguf")
+        return Models.folder("full").appendingPathComponent("cohere-transcribe-2.0-Q4_K_M.gguf")
     }
+
+    static var isInstalled: Bool { FileManager.default.fileExists(atPath: file.path) }
 
     private func loaded() throws -> Session {
         if let session { return session }
+        guard Self.isInstalled else { throw Models.Failure("The GPU model is still downloading.") }
         Transcribe.disableLogging()
         let s = try Model(path: Self.file.path, options: ModelOptions(backend: .metal)).session()
         // The first pass prepares the GPU; do it before any speech needs it.

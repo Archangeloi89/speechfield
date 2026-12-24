@@ -17,7 +17,8 @@ import SwiftUI
     @Published var cancelsPlayback: Bool { didSet { prefs.set(cancelsPlayback, forKey: "cancelsPlayback"); readyMicrophone() } }
     @Published var clean: Bool { didSet { prefs.set(clean, forKey: "clean") } }
     @Published var microphoneUID: String { didSet { prefs.set(microphoneUID, forKey: "microphone"); readyMicrophone() } }
-    /// Shortcuts besides ⌥ Space.
+    @Published private(set) var shortcut = Shortcut.optionSpace
+    /// Further shortcuts besides the main one.
     @Published private(set) var extras: [Shortcut] = []
     @Published var openAtLogin = SMAppService.mainApp.status == .enabled {
         didSet {
@@ -43,6 +44,7 @@ import SwiftUI
         clean = prefs.object(forKey: "clean") as? Bool ?? true
         microphoneUID = prefs.string(forKey: "microphone") ?? ""
         func saved<T: Decodable>(_ k: String) -> T? { prefs.data(forKey: k).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
+        shortcut = saved("mainShortcut") ?? .optionSpace
         extras = saved("extraShortcuts") ?? (saved("extraShortcut") as Shortcut?).map { [$0] } ?? []
     }
 
@@ -59,11 +61,19 @@ import SwiftUI
         Updater.shared.start()
         Task {
             _ = await Microphone.requestAccess(); refresh()
+            // The small model comes first: dictation works as soon as it is here.
+            let first = !LiveTranscriber.isInstalled
+            if first { overlay.notice("Downloading the speech model. This happens only once.", seconds: 8) }
+            await Models.shared.get("nano")
             do { try await transcriber.load() }
             catch { overlay.notice("The speech model could not be loaded: \(error.localizedDescription)", seconds: 10) }
+            if first, session == nil { preparing = false; overlay.notice("Ready. Press \(shortcut.name) in any text field.", seconds: 8) }
+            await Models.shared.get("voices")
+            if onlyAllowed { try? await VoicePrint.shared.load() }
+            if !FullModel.isInstalled { preparing = false; await Models.shared.get("full") }
             if useFull { try? await FullModel.shared.load() }
             preparing = false
-            if onlyAllowed { try? await VoicePrint.shared.load() }
+            Models.shared.clearUp()
         }
     }
 
@@ -106,6 +116,7 @@ import SwiftUI
         needsMicrophone = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
         if needsAccessibility { overlay.notice("Allow Speechfield under Accessibility first", seconds: 8); return openPermission("Accessibility") }
         if needsMicrophone { overlay.notice("Allow Speechfield to use the microphone first", seconds: 8); return openPermission("Microphone") }
+        guard LiveTranscriber.isInstalled else { return overlay.notice(Models.shared.status ?? "The speech model is still downloading", seconds: 6) }
         // The microphone comes first, so the first word is not lost. The rest follows while the user already speaks.
         let s = DictationSession()
         setUpMicrophone()
@@ -131,7 +142,7 @@ import SwiftUI
             MainActor.assumeIsolated { self?.overlay.model.push(s?.audio.level ?? 0) }
         }
         // Return first completes the text, then sends it.
-        let key = ReturnKey { [weak s] in s?.returnPressed(held: true) }
+        let key = ReturnKey { [weak s] flags in s?.returnPressed(held: true, flags) }
         if key.start() { returnKey = key }
         s.run(transcriber, clean: clean, useFull: useFull, allowed: onlyAllowed ? Voices.shared.allowed.map(\.print) : [])
         DispatchQueue.main.async { self.refresh() }
@@ -192,14 +203,16 @@ import SwiftUI
     // MARK: Shortcuts
 
     private func registerShortcuts() {
-        refused = HotKeys.shared.register([.optionSpace] + extras.filter { $0.press == nil })
+        let all = [shortcut] + extras
+        refused = HotKeys.shared.register(all.filter { $0.press == nil })
         RemoteKeys.shared.onPress = { [weak self] in self?.press() }
-        RemoteKeys.shared.listen(for: extras.compactMap(\.press))
+        RemoteKeys.shared.listen(for: all.compactMap(\.press))
     }
 
-    func recordShortcut() {
+    /// Adds a shortcut, or replaces the main one.
+    func recordShortcut(main: Bool = false) {
         let a = NSAlert()
-        a.messageText = "Press the new shortcut"
+        a.messageText = main ? "Press the new main shortcut" : "Press the new shortcut"
         a.informativeText = "Press a mouse button, any button on your Ulanzi, a function key, or a key together with ⌃ or ⌥."
         a.addButton(withTitle: "Cancel")
         _ = HotKeys.shared.register([]); RemoteKeys.shared.listen(for: [])
@@ -225,12 +238,22 @@ import SwiftUI
         done = true; RemoteKeys.shared.record(nil)
         a.window.orderOut(nil)
         if let monitor { NSEvent.removeMonitor(monitor) }
-        if let new, new != .optionSpace, !extras.contains(new) { extras.append(new); saveShortcuts() }
+        guard let new else { return registerShortcuts() }
+        if main { return setMain(new) }
+        if new != shortcut, !extras.contains(new) { extras.append(new); saveShortcuts() }
         registerShortcuts()
-        if let new { overlay.notice("Shortcut added: \(new.name)") }
+        overlay.notice("Shortcut added: \(new.name)")
+    }
+    func setMain(_ new: Shortcut) {
+        let old = shortcut
+        shortcut = new; registerShortcuts()
+        if refused.contains(new) { shortcut = old; registerShortcuts(); return overlay.notice("\(new.name) is used by another app") }
+        extras.removeAll { $0 == new }; saveShortcuts(); registerShortcuts()
+        overlay.notice("Main shortcut: \(new.name)")
     }
     func remove(_ s: Shortcut) { extras.removeAll { $0 == s }; saveShortcuts(); registerShortcuts() }
     private func saveShortcuts() {
+        prefs.set(try? JSONEncoder().encode(shortcut), forKey: "mainShortcut")
         prefs.set(try? JSONEncoder().encode(extras), forKey: "extraShortcuts"); prefs.removeObject(forKey: "extraShortcut")
     }
 }

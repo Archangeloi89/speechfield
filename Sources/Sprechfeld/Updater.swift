@@ -4,11 +4,10 @@ import Security
 import SwiftUI
 
 /// Keeps the app up to date from its GitHub releases. Nothing is replaced unless the checksum, the author's
-/// signature and Apple's notarization all pass. The speech models rarely change, so an update leaves them out
-/// and takes them from the running copy.
+/// signature and Apple's notarization all pass.
 @MainActor final class Updater: ObservableObject {
     static let shared = Updater()
-    struct Release: Equatable { var version: String, build: String, page: URL, zip: URL, zipName: String, sums: URL, info: URL?, assets: [String: URL] }
+    struct Release: Equatable { var version: String, build: String, page: URL, zip: URL, zipName: String, sums: URL, info: URL? }
     struct Failure: LocalizedError { var errorDescription: String?; init(_ s: String) { errorDescription = s } }
 
     @Published private(set) var available: Release?
@@ -86,7 +85,7 @@ import SwiftUI
         let zipName = "Speechfield-\(version)-\(build).zip"
         guard let zip = assets[zipName], let sums = assets["SHA256SUMS.txt"] else { return nil }
         return Release(version: version, build: build, page: URL(string: folder + "releases/tag/\(tag)") ?? URL(string: folder)!, zip: zip, zipName: zipName,
-                       sums: sums, info: assets["speechfield-update.json"], assets: assets)
+                       sums: sums, info: assets["speechfield-update.json"])
     }
     /// 2 < 2.1 < 3 < 10
     nonisolated static func isNewer(_ a: String, than b: String) -> Bool {
@@ -156,25 +155,15 @@ import SwiftUI
                   let bundle = Bundle(url: fresh) else { throw Failure("The download does not contain the app.") }
             guard bundle.bundleIdentifier == Bundle(url: app)?.bundleIdentifier else { throw Failure("The download is a different app.") }
             guard let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String, isNewer(build, than: current) else { throw Failure("The download is not newer than this copy.") }
-            // The models: from this copy, or as a second download if they have changed.
-            let id = bundle.object(forInfoDictionaryKey: "SFModels") as? String ?? ""
-            var models = app.appendingPathComponent("Contents/Resources")
-            if id != Bundle(url: app)?.object(forInfoDictionaryKey: "SFModels") as? String {
-                let name = "Speechfield-models-\(id).zip"
-                guard let url = r.assets[name] else { throw Failure("The new speech models are missing.") }
-                await say("Downloading the new speech models…")
-                models = work.appendingPathComponent("models"); try fm.createDirectory(at: models, withIntermediateDirectories: true)
-                try unpack(try await download(url, name, sums, into: work), into: models)
-            }
             await say("Verifying the update…")
-            for m in modelNames { try fm.copyItem(at: models.appendingPathComponent(m), to: fresh.appendingPathComponent("Contents/Resources/\(m)")) }
             try verify(fresh, needsNotarization: needsNotarization)
+            // New speech models come first, so that dictation works right after the update.
+            for p in Models.read(fresh.appendingPathComponent("Contents/Resources")) ?? [] where !p.isInstalled { try await Models.fetch(p, say) }
             return (fresh, work, build)
         } catch { try? fm.removeItem(at: work); throw error }
     }
-    nonisolated static let modelNames = ["cohere-transcribe-2.0-Q4_K_M.gguf", "nano", "voices"]
 
-    /// The author's Developer ID, an unbroken seal over every file including the models, and Apple's notarization.
+    /// The author's Developer ID, an unbroken seal over every file, and Apple's notarization.
     nonisolated static func verify(_ app: URL, needsNotarization: Bool = true) throws {
         var code: SecStaticCode?, rule: SecRequirement?
         guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code,

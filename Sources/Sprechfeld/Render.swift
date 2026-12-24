@@ -7,8 +7,12 @@ import SwiftUI
     let c = Controller(); c.refresh()
     let m = OverlayModel(); m.levels = [0.02, 0.06, 0.1, 0.05, 0.03]
     m.state = .init(target: "Mail", tentative: "und ich bringe die Unterlagen mit")
-    Vocabulary.shared.apply(Vocabulary.parse("Less Pull = Les Paul\nTAIS = Thais\nOmarchy"))
-    History.shared.record(UUID(), app: "Notes", text: "Please check the latest build before lunch.")
+    // Only invented content; run it with SPRECHFELD_HISTORY and SPRECHFELD_PROFILES set, so nobody's own data is drawn.
+    let e = ProcessInfo.processInfo.environment
+    guard e["SPRECHFELD_HISTORY"] != nil, e["SPRECHFELD_PROFILES"] != nil, e["SPRECHFELD_VOCABULARY"] != nil else { print("Set SPRECHFELD_HISTORY, SPRECHFELD_PROFILES and SPRECHFELD_VOCABULARY"); exit(1) }
+    History.shared.record(UUID(), app: "Pages", text: "The garden project starts in March. First we clear the beds, then we plant the beans.")
+    History.shared.record(UUID(), app: "Messages", text: "Ich bin um halb acht da, see you at the station.")
+    History.shared.record(UUID(), app: "Notes", text: "Please check the latest draft before lunch.")
     History.shared.record(UUID(), app: "Mail", text: "Guten Morgen. Können wir das Treffen auf Donnerstag um halb vier verschieben?")
     for dark in [false, true] {
         for (name, view) in [("panel", AnyView(PanelView(c: c) {})), ("overlay", AnyView(OverlayView(model: m) {}.padding(12))), ("voices", AnyView(VoicesView(c: c).frame(width: 500, height: 420))), ("history", AnyView(HistoryView().frame(width: 460, height: 380))), ("vocabulary", AnyView(VocabularyView().frame(width: 460, height: 360)))] {
@@ -16,7 +20,10 @@ import SwiftUI
             let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -5000, y: -5000), size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
             w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua); w.contentView = host
             w.orderFrontRegardless(); RunLoop.main.run(until: Date().addingTimeInterval(0.4))
-            let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+            // Twice the size in points, sharp on every display.
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(host.bounds.width * 2), pixelsHigh: Int(host.bounds.height * 2), bitsPerSample: 8,
+                                       samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            rep.size = host.bounds.size
             host.cacheDisplay(in: host.bounds, to: rep)
             try rep.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
             w.orderOut(nil)

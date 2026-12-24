@@ -2,7 +2,7 @@
 # Makes a release in dist/release: notarized disk image for people, small zip for the in-app updater.
 #   scripts/release.sh            builds, notarizes, checks
 #   scripts/release.sh publish    puts exactly those files on GitHub (tag v<version>-<build>)
-# Raise CFBundleVersion in Resources/Info.plist first. The models only go along when they changed: MODELS_TOO=1.
+# Raise CFBundleVersion in Resources/Info.plist first. New models: scripts/model-list.py.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 V=$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist); N=$(plutil -extract CFBundleVersion raw Resources/Info.plist)

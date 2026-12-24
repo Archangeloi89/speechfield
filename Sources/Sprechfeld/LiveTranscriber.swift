@@ -12,8 +12,10 @@ actor LiveTranscriber {
 
     static var modelDirectory: URL {
         if let p = ProcessInfo.processInfo.environment["SPRECHFELD_NANO"] { return URL(fileURLWithPath: p) }
-        return Bundle.main.resourceURL!.appendingPathComponent("nano")
+        return Models.folder("nano")
     }
+
+    static var isInstalled: Bool { FileManager.default.fileExists(atPath: modelDirectory.path) }
 
     @discardableResult
     func load() async throws -> CoherePipeline.LoadedModels {
@@ -35,6 +37,7 @@ actor LiveTranscriber {
     /// Runs until `source` is finished and drained.
     func run(source: AudioBuffer16k, clean: Bool, useFull: Bool, allowed: [[Float]],
              onUpdate: @escaping @Sendable (Update) -> Void) async throws {
+        let useFull = useFull && FullModel.isInstalled      // Nano takes over while the GPU model downloads
         if useFull { Task { try? await FullModel.shared.load() } }
         func read(_ audio: [Float]) async throws -> String {
             let text = try await recognise(audio)
@@ -71,6 +74,7 @@ actor LiveTranscriber {
         var resting = false               // everything said is written
         var paused = 0                    // samples of the pause that were left out of the window
         var changedAt = 0, loudAtChange = 0   // where in the window the words last changed
+        var written: [String] = []        // the last words before a stretch that is read again
         var flush = false                 // write everything said so far, then go on
         while true {
             var (fresh, finished, wanted) = source.take()
@@ -103,12 +107,13 @@ actor LiveTranscriber {
                 let cut = Self.quietest(window, from: rate * 24, to: cap)
                 rest = Array(window[cut...]); window = Array(window[..<cut])
             }
-            let text = resting ? lastText : window.count < rate / 5 || lastWords.isEmpty && Self.isDigitalSilence(window) ? "" : try await read(window)
+            let text = resting ? lastText : window.count < rate / 5 || lastWords.isEmpty && Self.isDigitalSilence(window) ? "" : WordCommitter.dropping(written, from: try await read(window))
+            var again: [String] = []
             let words = WordCommitter.words(text).map(WordCommitter.norm)
             if words != lastWords { changedAt = window.count; loudAtChange = ear.loud }
             // Speech is audible but no words come: the model skipped it, so that part is read again by itself.
             else if rest.isEmpty, !words.isEmpty, ear.loud - loudAtChange > rate * 8 / 5, changedAt < window.count {
-                rest = Array(window[max(0, changedAt - rate / 10)...]); rescues += 1
+                rest = Array(window[max(0, changedAt - rate / 10)...]); rescues += 1; again = words.suffix(4)
             }
             let forced = !rest.isEmpty
             let last = finished && !forced, complete = (finished || flush) && !forced
@@ -123,7 +128,7 @@ actor LiveTranscriber {
             resting = settled && !words.isEmpty || words.isEmpty && ear.quiet > rate * 3 / 5
             if complete { flush = false }
             if closing {
-                window = rest; seen = 0; unchanged = 0; lastWords = []; lastText = ""; changedAt = 0; loudAtChange = ear.loud; if !rest.isEmpty { resting = false }
+                written = again; window = rest; seen = 0; unchanged = 0; lastWords = []; lastText = ""; changedAt = 0; loudAtChange = ear.loud; if !rest.isEmpty { resting = false }
             } else if words.isEmpty, window.count > rate * 3 {
                 window = Array(window.suffix(rate)); seen = window.count; changedAt = min(changedAt, seen)
             }

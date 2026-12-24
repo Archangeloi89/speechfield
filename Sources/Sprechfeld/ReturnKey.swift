@@ -9,11 +9,11 @@ final class ReturnKey: @unchecked Sendable {
     /// The app whose Return belongs to the dictation.
     var pid: pid_t? { get { lock.withLock { _pid } } set { lock.withLock { _pid = newValue } } }
     private let keys: Set<Int64>
-    private let onPress: () -> Void
+    private let onPress: (CGEventFlags) -> Void
     private var tap: CFMachPort?
     private var loop: CFRunLoop?
 
-    init(keys: Set<Int64> = [36, 76], onPress: @escaping () -> Void) { self.keys = keys; self.onPress = onPress }
+    init(keys: Set<Int64> = [36, 76], onPress: @escaping (CGEventFlags) -> Void) { self.keys = keys; self.onPress = onPress }
 
     /// False when macOS does not allow it; Return then simply works as usual.
     func start() -> Bool {
@@ -44,9 +44,10 @@ final class ReturnKey: @unchecked Sendable {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { if let tap { CGEvent.tapEnable(tap: tap, enable: true) }; return false }
         guard keys.contains(e.getIntegerValueField(.keyboardEventKeycode)),
               e.getIntegerValueField(.eventSourceUserData) != Self.ownEvent,
-              e.flags.isDisjoint(with: [.maskShift, .maskAlternate, .maskCommand, .maskControl]),
+              // ⇧ and ⌥ make a new line in chat apps, ⌘ often sends.
+              !e.flags.contains(.maskControl),
               let pid, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
-        if e.getIntegerValueField(.keyboardEventAutorepeat) == 0 { onPress() }
+        if e.getIntegerValueField(.keyboardEventAutorepeat) == 0 { onPress(e.flags.intersection([.maskShift, .maskAlternate, .maskCommand])) }
         return true
     }
 }

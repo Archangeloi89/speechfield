@@ -20,6 +20,14 @@ struct WordCommitter {
         let n = w.lowercased().filter { $0.isLetter || $0.isNumber }
         return n.isEmpty ? w : n
     }
+    /// A stretch read a second time often begins with the end of the last word, which must not be written twice.
+    static func dropping(_ written: [String], from text: String) -> String {
+        let raw = words(text), h = raw.map(norm)
+        for n in stride(from: min(written.count, h.count), to: 0, by: -1) where Array(h.prefix(n)) == Array(written.suffix(n)) {
+            return raw.dropFirst(n).joined(separator: " ")
+        }
+        return text
+    }
     private static func split(_ w: String) -> (core: String, tail: String) {
         var core = Substring(w)
         while let c = core.unicodeScalars.last, closing.contains(c) { core = Substring(core.unicodeScalars.dropLast()) }

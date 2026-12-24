@@ -10,8 +10,11 @@ final class FieldTarget {
     private var prefersTyping = false
     private(set) var lastMethod = ""
 
-    private init(element: AXUIElement, pid: pid_t) {
-        self.element = element; self.pid = pid
+    /// Word shows assistive apps its page, but neither the text nor a text field. What is typed there cannot be read back.
+    private let isPage: Bool
+
+    private init(element: AXUIElement, pid: pid_t, isPage: Bool = false) {
+        self.element = element; self.pid = pid; self.isPage = isPage
         appName = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "App"
     }
 
@@ -54,10 +57,30 @@ final class FieldTarget {
         let role = value(e, kAXRoleAttribute) as? String ?? ""
         var settable = DarwinBoolean(false)
         AXUIElementIsAttributeSettable(e, kAXSelectedTextAttribute as CFString, &settable)
-        let textRoles = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
-        guard textRoles.contains(role) || settable.boolValue else { wake(pid); return .none }
+        guard textRoles.contains(role) || settable.boolValue else {
+            if let page = page(in: pid) { return .field(FieldTarget(element: page, pid: pid, isPage: true)) }
+            wake(pid); return .none
+        }
         AXUIElementSetMessagingTimeout(e, 1)
         return .field(FieldTarget(element: e, pid: pid))
+    }
+
+    private static let textRoles = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
+
+    /// The page of the document window in front, in Word.
+    private static func page(in pid: pid_t) -> AXUIElement? {
+        guard NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.microsoft.Word",
+              let w = value(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute), CFGetTypeID(w) == AXUIElementGetTypeID() else { return nil }
+        var level = [w as! AXUIElement]
+        for _ in 0..<12 where !level.isEmpty {
+            if let page = level.first(where: { value($0, kAXRoleAttribute) as? String == kAXLayoutAreaRole }) {
+                AXUIElementSetMessagingTimeout(page, 1); return page
+            }
+            // The ribbon and the toolbar are large and never contain the page.
+            level = level.filter { ![kAXTabGroupRole, kAXToolbarRole].contains(value($0, kAXRoleAttribute) as? String ?? "") }
+                .flatMap { value($0, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
+        }
+        return nil
     }
 
     var stillExists: Bool {
@@ -66,7 +89,11 @@ final class FieldTarget {
         return r != .invalidUIElement && NSRunningApplication(processIdentifier: pid)?.isTerminated == false
     }
 
-    var isFocusedInItsApp: Bool { Self.focused(in: pid).map { CFEqual($0, element) } ?? false }
+    var isFocusedInItsApp: Bool {
+        guard let f = Self.focused(in: pid) else { return false }
+        if isPage { return !Self.textRoles.contains(Self.value(f, kAXRoleAttribute) as? String ?? "") && Self.page(in: pid).map { CFEqual($0, element) } ?? false }
+        return CFEqual(f, element)
+    }
     private var isFrontmost: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
     var text: String? { Self.value(element, kAXValueAttribute) as? String }
 
@@ -93,6 +120,7 @@ final class FieldTarget {
         // Typing goes to whatever field that app has focused, so it must still be ours,
         // and the result must be visible, otherwise it is never tried again.
         guard isFocusedInItsApp else { return false }
+        if isPage, BackgroundFocus.with(element, pid: pid, { type(s) }) { lastMethod = "typed in background"; return true }
         if let before = text, BackgroundFocus.with(element, pid: pid, { type(s) }), changed(from: before, by: s) {
             lastMethod = "typed in background"; prefersTyping = true; return true
         }
@@ -101,11 +129,11 @@ final class FieldTarget {
     }
 
     /// Return, typed after everything written before it.
-    func pressReturn() {
+    func pressReturn(_ flags: CGEventFlags = []) {
         let press = { [self] in
             for down in [true, false] {
                 guard let e = CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState), virtualKey: 36, keyDown: down) else { continue }
-                e.flags = []; e.setIntegerValueField(.eventSourceUserData, value: ReturnKey.ownEvent); e.postToPid(pid)
+                e.flags = flags; e.setIntegerValueField(.eventSourceUserData, value: ReturnKey.ownEvent); e.postToPid(pid)
             }
         }
         if isFrontmost { press() } else { _ = BackgroundFocus.with(element, pid: pid, press) }

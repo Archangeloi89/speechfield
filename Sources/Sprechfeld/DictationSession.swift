@@ -112,22 +112,25 @@ final class DictationSession: @unchecked Sendable {
 
     private var returned: Date?
     private var returnWaiting: Date?
+    private var returnFlags: CGEventFlags = []
     /// The user pressed Return. `held`: the key was kept back, so it must be passed on in any case.
-    func returnPressed(held: Bool) {
+    func returnPressed(held: Bool, _ flags: CGEventFlags = []) {
         writer.async { [self] in
             guard let t = target, !cancelled else { return }
             guard held else { if started { returned = Date() }; return }
             guard returnWaiting == nil else { return }
             // Another field of the same app, or everything is written already: nothing to wait for.
-            if !t.isFocusedInItsApp || (transcribed && outbox.isEmpty) { t.pressReturn(); return }
-            returnWaiting = Date(); audio.requestFlush()
+            if !t.isFocusedInItsApp || (transcribed && outbox.isEmpty) { t.pressReturn(flags); return }
+            returnWaiting = Date(); returnFlags = flags; audio.requestFlush()
             writer.asyncAfter(deadline: .now() + 2.5) { self.passReturnOn() }
         }
     }
     /// The last words and their full stop are in the field; now the key may go through.
     private func passReturnOn() {
         guard let since = returnWaiting, let t = target else { return }
-        returnWaiting = nil; t.pressReturn(); returned = Date()
+        returnWaiting = nil; t.pressReturn(returnFlags)
+        // ⇧ or ⌥ only begin a new line.
+        if returnFlags.isDisjoint(with: [.maskShift, .maskAlternate]) { returned = Date() }
         if !transcript.isEmpty { transcript += "\n" }
         log?(String(format: "Return passed on after %.2f s", Date().timeIntervalSince(since)))
     }

@@ -59,6 +59,7 @@ struct Voice: Codable, Identifiable, Equatable {
     private(set) var person: String?
 
     func start(_ person: String? = nil, microphoneUID: String) {
+        guard VoicePrint.isInstalled else { problem = "The speaker model is still downloading. Please try again in a moment."; return }
         self.person = person; problem = nil; speech = []; buffer = AudioBuffer16k()
         microphone.deviceUID = microphoneUID.isEmpty ? nil : microphoneUID
         do { try microphone.start(into: buffer) } catch { problem = error.localizedDescription; return }
