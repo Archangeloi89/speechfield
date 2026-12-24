@@ -9,6 +9,7 @@ import SwiftUI
     private var watch: AnyCancellable?
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        if Installation.settle() { return }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = Mark.menuBar()
         item.button?.toolTip = "Speechfield"
@@ -61,6 +62,11 @@ import SwiftUI
             let i = NSMenuItem(title: title, action: nil, keyEquivalent: ""), m = NSMenu()
             i.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil); i.submenu = m; menu.addItem(i); return m
         }
+        if let r = Updater.shared.available {
+            let u = Updater.shared
+            add(u.status ?? (u.waiting ? "Update installs after this dictation" : "Install update (build \(r.build))"), "arrow.down.circle.fill", enabled: !u.isWorking && !u.waiting) { u.install() }
+            menu.addItem(.separator())
+        }
         add(c.dictating ? "Stop dictation" : "Start dictation", c.dictating ? "stop.fill" : "mic.fill") { c.toggle() }
         add("Copy last dictation", "doc.on.doc", enabled: !c.lastTranscript.isEmpty) { c.copyLast() }
         add("Transcribe recordings…", "waveform", enabled: Recordings.shared.progress == nil) { c.chooseFile() }
@@ -75,7 +81,6 @@ import SwiftUI
         add("Voices…", "person.wave.2") { c.showVoices() }
         add("Vocabulary…", "character.book.closed") { c.showVocabulary() }
         menu.addItem(.separator())
-        if let r = Updater.shared.available, !Updater.shared.isWorking { add("Install update (build \(r.build))", "arrow.down.circle") { Updater.shared.install() } }
         add("Quit Speechfield") { NSApp.terminate(nil) }
         item.menu = menu; item.button?.performClick(nil); item.menu = nil
     }

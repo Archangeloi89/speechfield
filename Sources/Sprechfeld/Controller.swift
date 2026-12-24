@@ -65,7 +65,7 @@ import SwiftUI
         }
         idle.tolerance = 30
         Updater.shared.isBusy = { [weak self] in self?.session != nil || Recordings.shared.progress != nil || Enrollment.isRecording }
-        Updater.shared.notify = { [weak self] s in if self?.session == nil { self?.overlay.notice(s) } }
+        Updater.shared.notify = { [weak self] s, button, act in if self?.session == nil { self?.overlay.notice(s, seconds: button == nil ? 4 : 12, button: button, act) } }
         Updater.shared.start()
         if let a = NSWorkspace.shared.frontmostApplication { FieldTarget.prepare(a) }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { n in
@@ -147,7 +147,17 @@ import SwiftUI
         if let session { microphone.stop(); session.stopListening(); dictating = false; return }
         needsAccessibility = !AXIsProcessTrusted()
         needsMicrophone = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
+        if needsAccessibility || needsMicrophone, Installation.wasReplaced {
+            overlay.notice("Speechfield was replaced and restarts. Try again in a moment.")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { Installation.restart() }
+            return
+        }
         if needsAccessibility { overlay.notice("Allow Speechfield under Accessibility first", seconds: 8); return openPermission("Accessibility") }
+        if needsMicrophone, AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+            // Never answered so far: macOS asks, and the next press starts.
+            Task { _ = await Microphone.requestAccess(); refresh() }
+            return
+        }
         if needsMicrophone { overlay.notice("Allow Speechfield to use the microphone first", seconds: 8); return openPermission("Microphone") }
         guard LiveTranscriber.isInstalled else { return overlay.notice(Models.shared.status ?? "The speech model is still downloading", seconds: 6) }
         // The microphone comes first, so the first word is not lost. The rest follows while the user already speaks.

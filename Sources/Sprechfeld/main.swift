@@ -92,7 +92,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--icon") {
     exit(0)
 }
 // Design check: Speechfield --render <folder>
-if let i = CommandLine.arguments.firstIndex(of: "--render") { try renderViews(to: URL(fileURLWithPath: CommandLine.arguments[i + 1])); exit(0) }
+if let i = CommandLine.arguments.firstIndex(of: "--render") { if CommandLine.arguments.contains("--update") { await Updater.shared.check(manual: true) }; try renderViews(to: URL(fileURLWithPath: CommandLine.arguments[i + 1])); exit(0) }
 
 // Build step: downloads the speaker models into <folder>.
 if let i = CommandLine.arguments.firstIndex(of: "--fetch-voices") {
@@ -271,6 +271,26 @@ if CommandLine.arguments.contains("--test-full") {
 if let i = CommandLine.arguments.firstIndex(of: "--test-release") {
     let r = Updater.release(from: try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[i + 1])), newerThan: CommandLine.arguments[i + 2])
     print(r.map { "offered: \($0.version) build \($0.build), \($0.zip.absoluteString)" } ?? "nothing offered"); exit(0)
+}
+// Test mode: the temporary place of downloaded apps, and a replaced app.  Speechfield --test-place <notarized copy, may be changed> <place to install>
+if let i = CommandLine.arguments.firstIndex(of: "--test-place") {
+    let app = URL(fileURLWithPath: CommandLine.arguments[i + 1]), place = URL(fileURLWithPath: CommandLine.arguments[i + 2])
+    func marked(_ u: URL) -> Bool { getxattr(u.path, "com.apple.quarantine", nil, 0, 0, 0) >= 0 }
+    // Only macOS itself may create the temporary place, so just the way back is asked here.
+    let t = app
+    print("marked:", marked(app), "| macOS answers with the path on disk:", Installation.original(of: t)?.path == app.path)
+    do { try Installation.install(t, at: place); print("installed, marked:", marked(place)); try Installation.release(app); print("released, marked:", marked(app)) } catch { print("FAIL", error.localizedDescription) }
+    let me = Bundle.main.executablePath!, before = Installation.wasReplaced
+    try FileManager.default.copyItem(atPath: me, toPath: me + ".new"); rename(me + ".new", me)
+    print("replaced before:", before, "| after:", Installation.wasReplaced); exit(0)
+}
+// Test mode: an update asked for during a dictation starts right after it. Installs nothing: a bare binary refuses.
+if CommandLine.arguments.contains("--test-wait") {
+    let u = Updater.shared; var busy = true, t = Date()
+    u.isBusy = { busy }; u.notify = { s, b, _ in print(String(format: "%.2f s: ", Date().timeIntervalSince(t)) + s, b.map { "[\($0)]" } ?? "") }
+    await u.check(manual: true); u.install(); print("waiting:", u.waiting)
+    try? await Task.sleep(for: .seconds(2)); print("still waiting:", u.waiting); busy = false; t = Date()
+    try? await Task.sleep(for: .seconds(2)); print("waiting:", u.waiting); exit(0)
 }
 // Test mode: how soon after a press sound arrives. Reports timings only.
 if CommandLine.arguments.contains("--mic") {

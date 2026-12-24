@@ -6,6 +6,8 @@ final class OverlayModel: ObservableObject {
     @Published var state = DictationSession.State()
     @Published var levels = [Float](repeating: 0, count: 5)
     @Published var notice: String?
+    @Published var button: String?
+    var act: () -> Void = {}
     func push(_ l: Float) { levels = Array(levels.dropFirst()) + [l] }
 }
 
@@ -31,6 +33,7 @@ struct OverlayView: View {
             }
             Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(needsAttention ? .primary : .secondary)
                 .lineLimit(needsAttention ? 2 : 1).truncationMode(.tail).frame(maxWidth: needsAttention ? 260 : 110).fixedSize().allowsHitTesting(false)
+            if model.notice != nil, let b = model.button { Button(b) { model.act() }.controlSize(.small) }
             if model.notice == nil {
                 Button(action: stop) { Image(systemName: model.state.listening ? "stop.fill" : "xmark").font(.system(size: 9, weight: .bold)) }
                     .buttonStyle(.borderless).help(model.state.listening ? "Stop dictation" : "Discard the waiting text")
@@ -101,7 +104,7 @@ final class Overlay {
     }
 
     func show() {
-        hide?.cancel(); model.notice = nil
+        hide?.cancel(); model.notice = nil; model.button = nil
         if !panel.isVisible, let f = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
             var top = NSPoint(x: f.midX, y: f.maxY - 8)
             if let s = UserDefaults.standard.string(forKey: key) {
@@ -113,8 +116,8 @@ final class Overlay {
         panel.orderFrontRegardless()
     }
     func close() { hide?.cancel(); panel.orderOut(nil) }
-    func notice(_ text: String, seconds: Double = 4) {
-        show(); model.state = .init(listening: false); model.notice = text
+    func notice(_ text: String, seconds: Double = 4, button: String? = nil, _ act: @escaping () -> Void = {}) {
+        show(); model.act = act; model.button = button; model.state = .init(listening: false); model.notice = text
         let w = DispatchWorkItem { [weak self] in self?.panel.orderOut(nil) }
         hide = w; DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: w)
     }

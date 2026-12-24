@@ -13,6 +13,14 @@ struct PanelView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            // At the top, as in Less Pull: one click installs it.
+            if let r = updater.available {
+                HStack {
+                    Label(updater.status ?? (updater.waiting ? "Installs after this dictation" : "Build \(r.build) is available"), systemImage: "arrow.down.circle.fill").font(.callout)
+                    Spacer()
+                    if !updater.isWorking, !updater.waiting { Button("Install") { close(); updater.install() }.controlSize(.small) }
+                }
+            }
             if c.needsAccessibility { permission("Allow writing into other apps", "Accessibility") }
             if c.needsMicrophone { permission("Allow the microphone", "Microphone") }
 
@@ -78,15 +86,6 @@ struct PanelView: View {
                     Spacer(minLength: 8)
                     Button { c.copyLast(); close() } label: { Image(systemName: "doc.on.doc") }
                         .buttonStyle(.borderless).help("Copy last dictation").accessibilityLabel("Copy last dictation")
-                }
-            }
-
-            if let r = updater.available {
-                Divider()
-                HStack {
-                    Label(updater.status ?? (updater.waiting ? "Installs after this dictation" : "Build \(r.build) is ready"), systemImage: "arrow.down.circle.fill").font(.callout)
-                    Spacer()
-                    if !updater.isWorking, !updater.waiting { Button("Install") { close(); updater.install() }.controlSize(.small) }
                 }
             }
 

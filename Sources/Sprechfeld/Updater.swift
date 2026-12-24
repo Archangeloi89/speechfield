@@ -12,13 +12,25 @@ import SwiftUI
 
     @Published private(set) var available: Release?
     @Published private(set) var status: String?            // while checking or installing
-    @Published private(set) var waiting = false            // installs once the dictation is over
+    @Published private(set) var waiting = false {          // installs once the dictation is over
+        didSet {
+            guard waiting != oldValue else { return }
+            patience?.invalidate(); patience = nil
+            guard waiting else { return }
+            patience = .scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+                MainActor.assumeIsolated { let u = Updater.shared; if !u.isBusy() { u.install() } }
+            }
+        }
+    }
+    private var patience: Timer?
     @Published var automatic = UserDefaults.standard.object(forKey: "updatesAutomatically") as? Bool ?? true {
         didSet { UserDefaults.standard.set(automatic, forKey: "updatesAutomatically"); if automatic { hourly() } }
     }
     /// True while a dictation, a transcription or a voice recording must not be interrupted.
     var isBusy: () -> Bool = { false }
-    var notify: (String) -> Void = { _ in }
+    /// Shows a message, if wanted with a button.
+    var notify: (String, String?, @escaping () -> Void) -> Void = { _, _, _ in }
+    private func say(_ s: String) { notify(s, nil, {}) }
 
     nonisolated static let repository = "Archangeloi89/speechfield"
     nonisolated private static let folder = "https://github.com/\(repository)/"
@@ -34,6 +46,11 @@ import SwiftUI
         let quiet = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in MainActor.assumeIsolated { Updater.shared.installIfQuiet() } }
         check.tolerance = 600; quiet.tolerance = 30; timers = [check, quiet]
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { self.hourly() }
+        // The update was asked for, so its end is reported too.
+        if let from = UserDefaults.standard.string(forKey: "updatedFrom") {
+            UserDefaults.standard.removeObject(forKey: "updatedFrom")
+            if from != Self.build { say("Speechfield is up to date, build \(Self.build)") }
+        }
     }
 
     private func hourly() {
@@ -59,11 +76,11 @@ import SwiftUI
             }
             available = found
         } catch {
-            if manual { notify((error as? Failure)?.localizedDescription ?? "GitHub could not be reached. Try again later.") }
+            if manual { say((error as? Failure)?.localizedDescription ?? "GitHub could not be reached. Try again later.") }
             return
         }
-        guard let r = available else { if manual { notify("Speechfield is up to date") }; return }
-        if manual { notify("Build \(r.build) is ready to install") }
+        guard let r = available else { if manual { say("Speechfield is up to date") }; return }
+        if manual { notify("Build \(r.build) is available", "Install") { Updater.shared.install() } }
         else if automatic, failedBuild != r.build {
             // Fetched and verified now, installed in a quiet moment.
             status = "Downloading the update…"
@@ -103,9 +120,9 @@ import SwiftUI
     /// The menu's button. During a dictation it waits for its end.
     func install() {
         guard available != nil || staged != nil, !isWorking else { return }
-        if isBusy() { waiting = true; notify("The update installs after this dictation"); return }
+        if isBusy() { waiting = true; return }
         waiting = false
-        status = "Downloading the update…"
+        status = "Downloading the update…"; say("Installing the update…")
         Task {
             do {
                 if staged == nil, let r = available { staged = try await Self.prepare(r) { s in Updater.shared.status = s } }
@@ -113,14 +130,13 @@ import SwiftUI
                 // A dictation may have begun during the download.
                 if isBusy() { waiting = true } else { try swap(asking: true) }
             } catch {
-                status = nil; Self.log("failed: \(error.localizedDescription)"); notify("The update could not be installed: \(error.localizedDescription)")
+                status = nil; Self.log("failed: \(error.localizedDescription)"); say("The update could not be installed: \(error.localizedDescription)")
             }
         }
     }
 
     private func installIfQuiet() {
         guard !isWorking, !isBusy() else { return }
-        if waiting { return install() }
         // Unasked only while nobody is at the keyboard and no window of ours is open.
         let anything = CGEventType(rawValue: ~0)!
         guard automatic, staged != nil, CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anything) > 120,
@@ -134,6 +150,7 @@ import SwiftUI
         guard let s = staged else { return }
         try Self.replace(Bundle.main.bundleURL, with: s.app, keeping: s.work, asking: asking)
         Self.log("build \(Self.build) → \(s.build)")
+        if asking { UserDefaults.standard.set(Self.build, forKey: "updatedFrom") }
         staged = nil
         Self.reopen(Bundle.main.bundleURL, removing: s.work)
         NSApp.terminate(nil)
@@ -189,9 +206,9 @@ import SwiftUI
     }
 
     /// A small shell waits for this process to end, opens the new copy and clears up.
-    nonisolated static func reopen(_ app: URL, removing work: URL) {
+    nonisolated static func reopen(_ app: URL, removing work: URL?) {
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", "while kill -0 \(getpid()) 2>/dev/null; do sleep 0.2; done; open -g \(quoted(app.path)); sleep 5; rm -rf \(quoted(work.path))"]
+        p.arguments = ["-c", "while kill -0 \(getpid()) 2>/dev/null; do sleep 0.2; done; open -g \(quoted(app.path))\(work.map { "; sleep 5; rm -rf \(quoted($0.path))" } ?? "")"]
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; try? p.run()
     }
 
@@ -227,7 +244,7 @@ import SwiftUI
         guard run("/usr/bin/ditto", ["-x", "-k", zip.path, folder.path]) == 0 else { throw Failure("The download could not be opened.") }
         try? FileManager.default.removeItem(at: zip)
     }
-    @discardableResult nonisolated private static func run(_ tool: String, _ arguments: [String]) -> Int32 {
+    @discardableResult nonisolated static func run(_ tool: String, _ arguments: [String]) -> Int32 {
         let p = Process(); p.executableURL = URL(fileURLWithPath: tool); p.arguments = arguments
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return -1 }

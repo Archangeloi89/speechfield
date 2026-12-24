@@ -7,6 +7,7 @@ import SwiftUI
     let c = Controller(); c.refresh()
     let m = OverlayModel(); m.levels = [0.02, 0.06, 0.1, 0.05, 0.03]
     m.state = .init(target: "Mail", tentative: "und ich bringe die Unterlagen mit")
+    let n = OverlayModel(); n.notice = "Build 4 is available"; n.button = "Install"
     // Only invented content; run it with SPRECHFELD_HISTORY and SPRECHFELD_PROFILES set, so nobody's own data is drawn.
     let e = ProcessInfo.processInfo.environment
     guard e["SPRECHFELD_HISTORY"] != nil, e["SPRECHFELD_PROFILES"] != nil, e["SPRECHFELD_VOCABULARY"] != nil else { print("Set SPRECHFELD_HISTORY, SPRECHFELD_PROFILES and SPRECHFELD_VOCABULARY"); exit(1) }
@@ -15,7 +16,7 @@ import SwiftUI
     History.shared.record(UUID(), app: "Notes", text: "Please check the latest draft before lunch.")
     History.shared.record(UUID(), app: "Mail", text: "Guten Morgen. Können wir das Treffen auf Donnerstag um halb vier verschieben?")
     for dark in [false, true] {
-        for (name, view) in [("panel", AnyView(PanelView(c: c) {})), ("overlay", AnyView(OverlayView(model: m) {}.padding(12))), ("voices", AnyView(VoicesView(c: c).frame(width: 500, height: 420))), ("history", AnyView(HistoryView().frame(width: 460, height: 380))), ("vocabulary", AnyView(VocabularyView().frame(width: 460, height: 360)))] {
+        for (name, view) in [("panel", AnyView(PanelView(c: c) {})), ("overlay", AnyView(OverlayView(model: m) {}.padding(12))), ("notice", AnyView(OverlayView(model: n) {}.padding(12))), ("voices", AnyView(VoicesView(c: c).frame(width: 500, height: 420))), ("history", AnyView(HistoryView().frame(width: 460, height: 380))), ("vocabulary", AnyView(VocabularyView().frame(width: 460, height: 360)))] {
             let host = NSHostingView(rootView: view.background(dark ? Color(white: 0.16) : Color(white: 0.96)))
             let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -5000, y: -5000), size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
             w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua); w.contentView = host
