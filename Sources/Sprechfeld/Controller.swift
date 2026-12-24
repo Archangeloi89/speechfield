@@ -17,7 +17,8 @@ import SwiftUI
     @Published var cancelsPlayback: Bool { didSet { prefs.set(cancelsPlayback, forKey: "cancelsPlayback") } }
     @Published var clean: Bool { didSet { prefs.set(clean, forKey: "clean") } }
     @Published var microphoneUID: String { didSet { prefs.set(microphoneUID, forKey: "microphone") } }
-    @Published private(set) var extra: Shortcut?
+    /// Shortcuts besides ⌥ Space.
+    @Published private(set) var extras: [Shortcut] = []
     @Published var openAtLogin = SMAppService.mainApp.status == .enabled {
         didSet {
             guard openAtLogin != (SMAppService.mainApp.status == .enabled) else { return }
@@ -40,7 +41,8 @@ import SwiftUI
         cancelsPlayback = prefs.object(forKey: "cancelsPlayback") as? Bool ?? true
         clean = prefs.object(forKey: "clean") as? Bool ?? true
         microphoneUID = prefs.string(forKey: "microphone") ?? ""
-        extra = prefs.data(forKey: "extraShortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) }
+func saved<T: Decodable>(_ k: String) -> T? { prefs.data(forKey: k).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
+        extras = saved("extraShortcuts") ?? (saved("extraShortcut") as Shortcut?).map { [$0] } ?? []
     }
 
     func start() {
@@ -177,33 +179,32 @@ import SwiftUI
     // MARK: Shortcuts
 
     private func registerShortcuts() {
-        if extra?.isReserved == true { setExtra(nil) }
-        refused = HotKeys.shared.register([.optionSpace] + (extra.map { $0.press == nil ? [$0] : [] } ?? []))
+        refused = HotKeys.shared.register([.optionSpace] + extras.filter { $0.press == nil })
         RemoteKeys.shared.onPress = { [weak self] in self?.press() }
-        RemoteKeys.shared.listen(for: extra?.press)
+        RemoteKeys.shared.listen(for: extras.compactMap(\.press))
     }
 
     func recordShortcut() {
         let a = NSAlert()
-        a.messageText = "Press the second shortcut"
-        a.informativeText = "Press any button on your Ulanzi, a function key, or a key together with ⌃ or ⌥."
+        a.messageText = "Press the new shortcut"
+        a.informativeText = "Press a mouse button, any button on your Ulanzi, a function key, or a key together with ⌃ or ⌥."
         a.addButton(withTitle: "Cancel")
-        _ = HotKeys.shared.register([]); RemoteKeys.shared.listen(for: nil)
-        var done = false
-        RemoteKeys.shared.record { [weak self] p in
+        _ = HotKeys.shared.register([]); RemoteKeys.shared.listen(for: [])
+        var done = false, new: Shortcut?
+        RemoteKeys.shared.record { p in
             guard !done else { return }
             done = true
-            MainActor.assumeIsolated { self?.setExtra(Shortcut(p)) }
+            new = Shortcut(p)
             NSApp.stopModal(withCode: .OK)
         }
-        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
             guard let s = Shortcut(event: e), !s.isReserved else {
                 if e.keyCode == 53 { return e }
-                a.informativeText = "That key is needed for typing or in other apps. Try a button on your Ulanzi, a function key, or a key with ⌃ or ⌥."
+                a.informativeText = "That key is needed for typing or in other apps. Try a mouse button, a button on your Ulanzi, a function key, or a key with ⌃ or ⌥."
                 NSSound.beep(); return nil
             }
             done = true
-            MainActor.assumeIsolated { self?.setExtra(s == .optionSpace ? nil : s) }
+            new = s
             NSApp.stopModal(withCode: .OK); return nil
         }
         Self.comeForward()
@@ -211,11 +212,12 @@ import SwiftUI
         done = true; RemoteKeys.shared.record(nil)
         a.window.orderOut(nil)
         if let monitor { NSEvent.removeMonitor(monitor) }
+        if let new, new != .optionSpace, !extras.contains(new) { extras.append(new); saveShortcuts() }
         registerShortcuts()
-        if let extra { overlay.notice("Second shortcut: \(extra.name)") }
+        if let new { overlay.notice("Shortcut added: \(new.name)") }
     }
-    func removeShortcut() { setExtra(nil); registerShortcuts() }
-    private func setExtra(_ s: Shortcut?) {
-        extra = s; prefs.set(s.flatMap { try? JSONEncoder().encode($0) }, forKey: "extraShortcut")
+    func remove(_ s: Shortcut) { extras.removeAll { $0 == s }; saveShortcuts(); registerShortcuts() }
+    private func saveShortcuts() {
+        prefs.set(try? JSONEncoder().encode(extras), forKey: "extraShortcuts"); prefs.removeObject(forKey: "extraShortcut")
     }
 }

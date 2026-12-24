@@ -6,6 +6,7 @@ struct Shortcut: Codable, Equatable {
     var modifiers: UInt32
     var name: String
     var media: Bool?          // a media key, such as pause
+    var mouse: Bool?          // a mouse button
     var device: String?       // only this remote, not the same key on the keyboard
     private static let letters: [Int: String] = [kVK_ANSI_A: "A", kVK_ANSI_C: "C", kVK_ANSI_S: "S", kVK_ANSI_V: "V", kVK_ANSI_X: "X", kVK_ANSI_Z: "Z"]
     private static let names: [Int: String] = [
@@ -22,13 +23,13 @@ struct Shortcut: Codable, Equatable {
         let media: [Int64: String] = [0: "Volume up", 1: "Volume down", 7: "Mute", 16: "Pause", 17: "Next", 18: "Previous", 19: "Fast forward", 20: "Rewind"]
         var label = ""
         for (m, s) in [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")] where p.modifiers & UInt32(m) != 0 { label += s }
-        let key = p.media ? media[p.code] ?? "Media key \(p.code)" : label + (Self.names[Int(p.code)] ?? Self.letters[Int(p.code)] ?? "button \(p.code)")
+        let key = p.mouse ? (p.code == 1 ? "Right click" : p.code == 2 ? "Middle mouse button" : "Mouse button \(p.code + 1)") : p.media ? media[p.code] ?? "Media key \(p.code)" : label + (Self.names[Int(p.code)] ?? Self.letters[Int(p.code)] ?? "button \(p.code)")
         self.init(keyCode: UInt32(p.code), modifiers: p.modifiers, name: (p.device.map { $0 + ", " } ?? "") + key)
-        self.media = p.media; device = p.device
+        self.media = p.media; mouse = p.mouse; device = p.device
     }
     /// Set for buttons that macOS cannot register as a normal shortcut.
     var press: RemoteKeys.Press? {
-        media == true || device != nil ? .init(media: media == true, code: Int64(keyCode), modifiers: modifiers, device: device) : nil
+        media == true || mouse == true || device != nil ? .init(media: media == true, code: Int64(keyCode), modifiers: modifiers, device: device, mouse: mouse == true) : nil
     }
     /// ⌘C and its relatives belong to every app; taking one would break copying everywhere.
     var isReserved: Bool { press == nil && (modifiers == UInt32(cmdKey) || modifiers == UInt32(cmdKey | shiftKey)) && !name.contains("F1") }

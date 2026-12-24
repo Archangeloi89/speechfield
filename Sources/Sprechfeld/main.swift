@@ -128,8 +128,14 @@ if let i = CommandLine.arguments.firstIndex(of: "--swallow"), let code = Int(Com
         app.run()
     }
     if CommandLine.arguments.contains("--free") { tapKey(); print("not listening, presses noticed:", hits); exit(0) }
-    RemoteKeys.shared.listen(for: .init(media: true, code: Int64(code), modifiers: 0, device: nil)); RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-    tapKey(); print("listening, presses noticed:", hits); exit(0)
+    RemoteKeys.shared.listen(for: [.init(media: true, code: Int64(code), modifiers: 0, device: nil), .init(media: false, code: 12, modifiers: 0, device: nil, mouse: true)]); RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    tapKey(); print("listening, presses noticed:", hits)
+    // Button 13 exists on no real mouse, so nothing else reacts to it.
+    for t in [CGEventType.otherMouseDown, .otherMouseUp] {
+        let e = CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: CGEvent(source: nil)!.location, mouseButton: .center)!
+        e.setIntegerValueField(.mouseEventButtonNumber, value: 12); e.post(tap: .cghidEventTap)
+    }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.4)); print("mouse button too:", hits); exit(0)
 }
 // Design check: shows the indicator for three seconds.
 if CommandLine.arguments.contains("--pill") {

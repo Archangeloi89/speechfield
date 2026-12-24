@@ -85,13 +85,10 @@ struct PanelView: View {
                 }
                 Spacer()
                 Menu {
-                    if let s = c.extra {
-                        Section("Second shortcut: \(s.name)") {
-                            Button("Change…") { close(); after { c.recordShortcut() } }
-                            Button("Remove") { c.removeShortcut() }
-                        }
-                    } else {
-                        Button("Add a second shortcut…") { close(); after { c.recordShortcut() } }
+                    Section("Shortcuts") {
+                        Text("⌥ Space")
+                        ForEach(c.extras, id: \.name) { s in Menu(s.name) { Button("Remove") { c.remove(s) } } }
+                        Button("Add shortcut…") { close(); after { c.recordShortcut() } }
                     }
                     Toggle("Open at login", isOn: $c.openAtLogin)
                     Divider()

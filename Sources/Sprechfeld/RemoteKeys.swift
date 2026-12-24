@@ -3,32 +3,34 @@ import Carbon.HIToolbox
 import IOKit.hid
 import os
 
-/// Buttons on a remote such as the Ulanzi Dial. They send ordinary keys (⌘C) or media keys (pause),
+/// Mouse buttons, and buttons on a remote such as the Ulanzi Dial. They send ordinary keys (⌘C) or media keys (pause),
 /// so only the device they come from tells them apart from the same keys on the keyboard.
 final class RemoteKeys: @unchecked Sendable {
     static let shared = RemoteKeys()
     /// A button press: which key, and the remote's name.
-    struct Press: Equatable { var media: Bool, code: Int64, modifiers: UInt32, device: String? }
+    struct Press: Equatable { var media: Bool, code: Int64, modifiers: UInt32, device: String?, mouse = false }
 
     var onPress: (() -> Void)?
     private static let log = Logger(subsystem: "com.jirirose.sprechfeld", category: "remote")
     private let lock = NSLock()
-    private var wanted: Press?
+    private var wanted: [Press] = []
     private var recorder: ((Press) -> Void)?
     private var tap: CFMachPort?
     private var devices: [UInt64: String?] = [:]      // tap thread only
     private var dialPressed = Date.distantPast        // tap thread only
     private var heldMedia: Int64?                     // tap thread only
+    private var heldButton: Int64?                    // tap thread only
 
-    func listen(for p: Press?) { lock.withLock { wanted = p }; update() }
+    func listen(for p: [Press]) { lock.withLock { wanted = p }; update() }
     func record(_ f: ((Press) -> Void)?) { lock.withLock { recorder = f }; update() }
 
     /// The tap only exists while there is something to listen for.
     private func update() {
-        let needed = lock.withLock { wanted != nil || recorder != nil }
+        let needed = lock.withLock { !wanted.isEmpty || recorder != nil }
         if !needed { if let tap { CGEvent.tapEnable(tap: tap, enable: false) }; return }
         if let tap { CGEvent.tapEnable(tap: tap, enable: true); return }
-        let mask = CGEventMask(1 << CGEventType.keyDown.rawValue | 1 << 14)     // 14: media keys
+        let types: [UInt32] = [10, 14, 3, 4, 25, 26]      // keys, media keys, right and other mouse buttons
+        let mask = types.reduce(CGEventMask(0)) { $0 | (1 << CGEventMask($1)) }
         tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask,
                                 callback: { _, type, e, _ in RemoteKeys.shared.handle(type, e) ? nil : Unmanaged.passUnretained(e) }, userInfo: nil)
         guard let tap else { return }
@@ -39,7 +41,7 @@ final class RemoteKeys: @unchecked Sendable {
     /// True swallows the key.
     private func handle(_ type: CGEventType, _ e: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let tap, lock.withLock({ wanted != nil || recorder != nil }) { CGEvent.tapEnable(tap: tap, enable: true) }; return false
+            if let tap, lock.withLock({ !wanted.isEmpty || recorder != nil }) { CGEvent.tapEnable(tap: tap, enable: true) }; return false
         }
         let (want, record) = lock.withLock { (wanted, recorder) }
         var p: Press, down = true
@@ -49,6 +51,11 @@ final class RemoteKeys: @unchecked Sendable {
             if f.contains(.maskControl) { m |= controlKey }; if f.contains(.maskAlternate) { m |= optionKey }
             if f.contains(.maskShift) { m |= shiftKey }; if f.contains(.maskCommand) { m |= cmdKey }
             p = Press(media: false, code: e.getIntegerValueField(.keyboardEventKeycode), modifiers: UInt32(m), device: nil)
+        } else if type.rawValue != 14 {
+            let button = e.getIntegerValueField(.mouseEventButtonNumber)
+            // The release belongs to a press that was taken.
+            if type == .rightMouseUp || type == .otherMouseUp { defer { if heldButton == button { heldButton = nil } }; return heldButton == button }
+            p = Press(media: false, code: button, modifiers: 0, device: nil, mouse: true)
         } else {
             guard let n = NSEvent(cgEvent: e), n.type == .systemDefined, n.subtype.rawValue == 8 else { return false }
             down = (n.data1 >> 8) & 0xff == 0x0a
@@ -58,17 +65,19 @@ final class RemoteKeys: @unchecked Sendable {
             guard down else { return false }
         }
         // The device is only looked up for the one key that matters.
-        guard record != nil || (want.map { $0.media == p.media && $0.code == p.code && $0.modifiers == p.modifiers } ?? false) else { return false }
+        guard record != nil || want.contains(where: { $0.media == p.media && $0.mouse == p.mouse && $0.code == p.code && $0.modifiers == p.modifiers }) else { return false }
         p.device = p.media ? (dialJustPressed() ? Self.dialName : nil) : remote(e)
         if let record {
-            Self.log.notice("recorder: media \(p.media) code \(p.media || p.device != nil ? p.code : -1) device \(p.device ?? "unknown", privacy: .public)")
-            guard p.media || p.device != nil else { return false }
-            if p.media { heldMedia = p.code }
+            Self.log.notice("recorder: media \(p.media) mouse \(p.mouse) code \(p.media || p.mouse || p.device != nil ? p.code : -1) device \(p.device ?? "unknown", privacy: .public)")
+            // An ordinary right click stays a right click.
+            guard p.media || p.device != nil || (p.mouse && p.code >= 2) else { return false }
+            if p.media { heldMedia = p.code }; if p.mouse { heldButton = p.code }
             Self.onMain { record(p) }
             return true
         }
-        guard p == want else { return false }
-        if p.media { heldMedia = p.code }
+        // A button recorded without a device counts from any device.
+        guard want.contains(where: { var w = $0; if w.device == nil { w.device = p.device }; return w == p }) else { return false }
+        if p.media { heldMedia = p.code }; if p.mouse { heldButton = p.code }
         if type != .keyDown || e.getIntegerValueField(.keyboardEventAutorepeat) == 0 { Self.onMain { self.onPress?() } }
         return true
     }
