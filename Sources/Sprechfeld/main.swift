@@ -116,6 +116,17 @@ if let i = CommandLine.arguments.firstIndex(of: "--swallow"), let code = Int(Com
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.6))
     }
+    if CommandLine.arguments.contains("--record") {      // as in the app: a modal window opened from the main queue
+        let app = NSApplication.shared; app.setActivationPolicy(.accessory)
+        DispatchQueue.main.async {
+            let a = NSAlert(); a.messageText = "Test"; var got: RemoteKeys.Press?
+            RemoteKeys.shared.record { p in got = p; NSApp.stopModal(withCode: .OK) }
+            Timer.scheduledTimer(withTimeInterval: 8, repeats: false) { _ in }
+            Thread.detachNewThread { sleep(1); for st in [0x0a, 0x0b] { NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: .init(rawValue: UInt(st << 8)), timestamp: 0, windowNumber: 0, context: nil, subtype: 8, data1: code << 16 | st << 8, data2: -1)?.cgEvent?.post(tap: .cghidEventTap) }; sleep(4); print("no result"); exit(1) }
+            a.runModal(); a.window.orderOut(nil); print("recorded:", got.map { Shortcut($0).name } ?? "nothing"); exit(0)
+        }
+        app.run()
+    }
     if CommandLine.arguments.contains("--free") { tapKey(); print("not listening, presses noticed:", hits); exit(0) }
     RemoteKeys.shared.listen(for: .init(media: true, code: Int64(code), modifiers: 0, device: nil)); RunLoop.main.run(until: Date().addingTimeInterval(0.3))
     tapKey(); print("listening, presses noticed:", hits); exit(0)
