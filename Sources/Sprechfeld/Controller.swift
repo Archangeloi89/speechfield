@@ -51,6 +51,11 @@ import SwiftUI
     func start() {
         HotKeys.shared.onPress = { [weak self] in self?.press() }
         registerShortcuts(); refresh()
+        // On from the first launch, but only once: whoever turns it off is not asked again.
+        if !prefs.bool(forKey: "loginSetUp"), Bundle.main.bundlePath.hasPrefix("/Applications/") || Bundle.main.bundlePath.hasPrefix(NSHomeDirectory() + "/Applications/") {
+            prefs.set(true, forKey: "loginSetUp")
+            if !openAtLogin { openAtLogin = true }
+        }
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
         let idle = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { if self?.session == nil { FullModel.shared.unloadIfIdle(for: 600) } }
