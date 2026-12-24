@@ -4,8 +4,10 @@ import SwiftUI
 struct Term: Equatable, Identifiable {
     var word: String
     var heardAs: [String]
+    var learned = false      // by itself, not typed in by the user
+    var rejected = false     // removed by the user, so it is never learned again
     var id: String { word }
-    var line: String { heardAs.isEmpty ? word : "\(word) = \(heardAs.joined(separator: ", "))" }
+    var line: String { (rejected ? "! " : learned ? "~ " : "") + (heardAs.isEmpty ? word : "\(word) = \(heardAs.joined(separator: ", "))") }
 }
 
 /// Names and jargon. One readable text file in iCloud Drive, shared by all of the user's Macs.
@@ -13,6 +15,12 @@ struct Term: Equatable, Identifiable {
     static let shared = Vocabulary()
     @Published private(set) var terms: [Term] = []
     @Published private(set) var problem: String?
+    private var rejected: Set<String> = []
+    private var all: [Term] = []
+    /// Corrections seen only once; they count while the right word is on screen.
+    var uncertain: [Learner.Fix] = []
+    /// Words on screen during a dictation. Never written anywhere.
+    private var screen = "", screenWords: [String] = [], nearby: [String: String?] = [:]
     private var rules: [(NSRegularExpression, String)] = []
     private var dictionaryWords: [String: Bool] = [:]
     private nonisolated static let disk = DispatchQueue(label: "sprechfeld.vocabulary")
@@ -33,15 +41,19 @@ struct Term: Equatable, Identifiable {
         var out: [Term] = []
         for l in s.split(whereSeparator: \.isNewline).map({ $0.trimmingCharacters(in: .whitespaces) }) where !l.isEmpty && !l.hasPrefix("#") {
             let p = l.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-            guard let w = p.first, !w.isEmpty else { continue }
+            guard var w = p.first, !w.isEmpty else { continue }
+            let mark = w.hasPrefix("! ") || w.hasPrefix("~ ") ? w.removeFirst() : " "
+            w = w.trimmingCharacters(in: .whitespaces)
             let h = p.count < 2 ? [] : p[1].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            merge(Term(word: w, heardAs: h), into: &out)
+            merge(Term(word: w, heardAs: h, learned: mark == "~", rejected: mark == "!"), into: &out)
         }
         return out
     }
     private nonisolated static func merge(_ t: Term, into list: inout [Term]) {
         if let i = list.firstIndex(where: { $0.word == t.word }) {
+            if t.rejected || list[i].rejected { list[i] = Term(word: t.word, heardAs: [], rejected: true); return }
             list[i].heardAs += t.heardAs.filter { !list[i].heardAs.contains($0) }
+            list[i].learned = list[i].learned && t.learned
         } else { list.append(t) }
     }
 
@@ -65,7 +77,7 @@ struct Term: Equatable, Identifiable {
         return list
     }
     private nonisolated static func write(_ list: [Term]) -> Bool {
-        let text = "# Sprechfeld vocabulary. One term per line: correct spelling = heard as, heard as\n" + list.map(\.line).joined(separator: "\n") + "\n"
+        let text = "# Sprechfeld vocabulary. One term per line: correct spelling = heard as, heard as\n# ~ learned by itself   ! removed, never learned again\n" + list.map(\.line).joined(separator: "\n") + "\n"
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         var ok = false, e: NSError?
         NSFileCoordinator().coordinate(writingItemAt: file, options: .forReplacing, error: &e) { u in
@@ -77,11 +89,38 @@ struct Term: Equatable, Identifiable {
     func reload() { change { _ in false } }
     func save(_ t: Term, replacing old: String? = nil) {
         change { l in
-            if let old, let i = l.firstIndex(where: { $0.word == old }) { l[i] = t } else { Self.merge(t, into: &l) }
+            if let i = l.firstIndex(where: { $0.word == old ?? t.word && ($0.rejected || old != nil) }) { l[i] = t } else { Self.merge(t, into: &l) }
             return true
         }
     }
-    func remove(_ word: String) { change { l in l.removeAll { $0.word == word }; return true } }
+    func remove(_ word: String) {
+        change { l in
+            guard let i = l.firstIndex(where: { $0.word == word }) else { return false }
+            l[i] = Term(word: word, heardAs: [], rejected: true); return true
+        }
+    }
+    func learn(_ t: Term) {
+        change { l in
+            // One heard phrase belongs to one word: the newest correction wins.
+            for i in l.indices where l[i].word != t.word { l[i].heardAs.removeAll { t.heardAs.contains($0) } }
+            Self.merge(t, into: &l); return true
+        }
+    }
+    func unlearn(_ heard: String, of word: String) {
+        change { l in
+            guard let i = l.firstIndex(where: { $0.word == word }) else { return false }
+            l[i].heardAs.removeAll { $0.caseInsensitiveCompare(heard) == .orderedSame }; return true
+        }
+    }
+    func isRejected(_ word: String) -> Bool { rejected.contains(word) }
+    func isOrdinary(_ phrase: String) -> Bool { phrase.split(separator: " ").allSatisfy { isRealWord(String($0)) } }
+    /// Capitals always pass the spelling check, so TAIS is judged as Tais.
+    func isUnusual(_ phrase: String) -> Bool {
+        phrase.split(separator: " ").contains { let w = String($0); return !isRealWord(w) || (Self.isCapitals(w) && !isRealWord(w.capitalized)) }
+    }
+    /// A name macOS happens to know: correct with a capital, unknown without.
+    func isNameLike(_ w: String) -> Bool { w.first?.isUppercase == true && !w.contains(" ") && !isRealWord(w.lowercased()) }
+    nonisolated static func isCapitals(_ w: String) -> Bool { w.count > 1 && w == w.uppercased() && w != w.lowercased() }
 
     /// Edits always start from the newest file, so another Mac's additions survive.
     private func change(_ edit: @escaping @Sendable (inout [Term]) -> Bool) {
@@ -98,20 +137,54 @@ struct Term: Equatable, Identifiable {
     }
 
     func apply(_ list: [Term]) {
-        guard list != terms || rules.isEmpty else { return }
-        terms = list
-        rules = list.flatMap { t in (t.heardAs + [t.word]).map { ($0, t.word) } }
+        guard list != all || rules.isEmpty else { return }
+        all = list; terms = list.filter { !$0.rejected }; rejected = Set(list.filter(\.rejected).map(\.word))
+        rules = terms.flatMap { t in (t.heardAs + [t.word]).map { ($0, t.word) } }
             .sorted { $0.0.count > $1.0.count }
             .compactMap { heard, word in
-                let p = heard.split(separator: " ").map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: "[\\s-]+")
-                return (try? NSRegularExpression(pattern: "(?<![\\p{L}\\p{N}])\(p)(?![\\p{L}\\p{N}])", options: .caseInsensitive)).map { ($0, word) }
+                Self.pattern(heard).map { ($0, word) }
             }
+    }
+
+    private static func pattern(_ heard: String) -> NSRegularExpression? {
+        let p = heard.split(separator: " ").map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: "[\\s-]+")
+        return try? NSRegularExpression(pattern: "(?<![\\p{L}\\p{N}])\(p)(?![\\p{L}\\p{N}])", options: .caseInsensitive)
     }
 
     // MARK: Correcting
 
-    func correct(_ s: String) -> String {
-        guard !terms.isEmpty, !s.isEmpty else { return s }
+    func see(_ text: String) {
+        screen = text; nearby = [:]
+        screenWords = Array(Set(text.split { !$0.isLetter }.map(String.init).filter { $0.count >= 5 }))
+    }
+
+    /// A word on screen that a misheard, non-existing word was probably meant to be.
+    private func onScreen(_ w: String) -> String? {
+        if let k = nearby[w] { return k }
+        let key = Self.sound(w)
+        let best = screenWords.lazy.filter { abs($0.count - w.count) <= 2 }
+            .map { ($0, Self.sound($0) == key ? 0 : Self.distance(w.lowercased(), $0.lowercased())) }
+            .filter { $0.1 <= max(1, $0.0.count / 4) }.min { $0.1 < $1.1 }?.0
+        let found = best.flatMap { $0 != w && !rejected.contains($0) && (!isRealWord($0) || isNameLike($0)) ? $0 : nil }
+        nearby[w] = .some(found)
+        return found
+    }
+
+    /// `live` also uses what is on screen, for the dictation that is running.
+    func correct(_ s: String, live: Bool = false) -> String {
+        guard !s.isEmpty else { return s }
+        var s = s
+        if live, !screen.isEmpty {
+            for f in uncertain where !rejected.contains(f.word) && screen.contains(f.word) {
+                if let r = Self.pattern(f.heard) { s = r.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: NSRegularExpression.escapedTemplate(for: f.word)) }
+            }
+            s = s.split(separator: " ", omittingEmptySubsequences: false).map { piece in
+                let w = piece.trimmingCharacters(in: .punctuationCharacters)
+                guard w.count >= 4, !screenWords.contains(w), !terms.contains(where: { $0.word == w }), !isRealWord(w), let best = onScreen(w) else { return String(piece) }
+                return piece.replacingOccurrences(of: w, with: best)
+            }.joined(separator: " ")
+        }
+        guard !terms.isEmpty else { return s }
         var out = s
         for (r, word) in rules {
             out = r.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: NSRegularExpression.escapedTemplate(for: word))
@@ -129,6 +202,31 @@ struct Term: Equatable, Identifiable {
         }.joined(separator: " ")
     }
 
+    /// Word by word, keeping times. A term that replaces several words spans all of them.
+    func correct(_ words: [SpokenWord]) -> [SpokenWord] {
+        guard !terms.isEmpty else { return words }
+        let longest = max(1, terms.flatMap { $0.heardAs + [$0.word] }.map { $0.split(separator: " ").count }.max() ?? 1)
+        var out: [SpokenWord] = [], i = 0
+        while i < words.count {
+            var used = 1, text = correct(words[i].text)
+            if longest > 1 {
+                for n in stride(from: min(longest, words.count - i), to: 1, by: -1) {
+                    let phrase = words[i..<(i + n)].map(\.text).joined(separator: " "), whole = NSRange(phrase.startIndex..., in: phrase)
+                    // Only when one term covers the phrase from its first to its last word.
+                    if let (r, w) = rules.first(where: { r, _ in
+                        guard let m = r.firstMatch(in: phrase, range: whole) else { return false }
+                        let edge = (phrase as NSString).replacingCharacters(in: m.range, with: "")
+                        return !edge.contains { $0.isLetter || $0.isNumber || $0 == " " }
+                    }) {
+                        text = r.stringByReplacingMatches(in: phrase, range: whole, withTemplate: NSRegularExpression.escapedTemplate(for: w)); used = n; break
+                    }
+                }
+            }
+            out.append(SpokenWord(text: text, start: words[i].start, end: words[i + used - 1].end)); i += used
+        }
+        return out
+    }
+
     private func isRealWord(_ w: String) -> Bool {
         if let k = dictionaryWords[w] { return k }
         let c = NSSpellChecker.shared
@@ -140,14 +238,15 @@ struct Term: Equatable, Identifiable {
     }
 
     /// Spellings that sound alike in German or English get the same key.
-    private static func sound(_ w: String) -> String {
+    nonisolated static func sound(_ w: String) -> String {
         var s = w.lowercased()
         for (a, b) in [("ph", "f"), ("ck", "k"), ("ie", "i"), ("y", "i"), ("z", "s"), ("ß", "s"), ("c", "k"), ("v", "f")] { s = s.replacingOccurrences(of: a, with: b) }
         return s.reduce(into: "") { if $0.last != $1 { $0.append($1) } }
     }
 
-    private static func distance(_ a: String, _ b: String) -> Int {
+    nonisolated static func distance(_ a: String, _ b: String) -> Int {
         let a = Array(a), b = Array(b)
+        guard !a.isEmpty, !b.isEmpty else { return max(a.count, b.count) }
         var row = Array(0...b.count)
         for i in 1...max(a.count, 1) where !a.isEmpty {
             var d = row[0]; row[0] = i
@@ -159,6 +258,7 @@ struct Term: Equatable, Identifiable {
 
 struct VocabularyView: View {
     @ObservedObject var v = Vocabulary.shared
+    @ObservedObject var learner = Learner.shared
     @State private var word = ""
     @State private var heard = ""
     @FocusState private var inWord: Bool
@@ -172,14 +272,17 @@ struct VocabularyView: View {
             }.textFieldStyle(.roundedBorder)
             if v.terms.isEmpty {
                 VStack(spacing: 6) {
-                    Text("Add names and terms you use often").fontWeight(.semibold)
-                    Text("For example “Less Pull”, heard as “Les Paul”.").foregroundStyle(.secondary)
+                    Text("This fills up by itself").fontWeight(.semibold)
+                    Text("Correct a name after dictating it, and Sprechfeld remembers it.").foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(v.terms.reversed()) { t in
                     HStack {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(t.word)
+                            HStack(spacing: 5) {
+                                Text(t.word)
+                                if t.learned { Image(systemName: "sparkle").font(.caption2).foregroundStyle(.secondary).help("Learned from you").accessibilityLabel("Learned from you") }
+                            }
                             if !t.heardAs.isEmpty { Text("Heard as " + t.heardAs.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary) }
                         }
                         Spacer()
@@ -189,6 +292,7 @@ struct VocabularyView: View {
                     }.buttonStyle(.borderless).padding(.vertical, 2)
                 }.listStyle(.inset).clipShape(RoundedRectangle(cornerRadius: 8))
             }
+            Toggle("Learn from my corrections", isOn: $learner.enabled)
             Label(v.problem ?? (v.isSynced ? "Synced with your other Macs through iCloud Drive" : "Turn on iCloud Drive to sync with your other Macs"),
                   systemImage: v.problem == nil && v.isSynced ? "checkmark.icloud" : "exclamationmark.icloud")
                 .font(.caption).foregroundStyle(.secondary)

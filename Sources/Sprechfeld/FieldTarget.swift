@@ -7,6 +7,7 @@ final class FieldTarget {
     let pid: pid_t
     let appName: String
     private var backgroundBlocked = false
+    private var prefersTyping = false
     private(set) var lastMethod = ""
 
     private init(element: AXUIElement, pid: pid_t) {
@@ -60,7 +61,7 @@ final class FieldTarget {
 
     private var isFocusedInItsApp: Bool { Self.focused(in: pid).map { CFEqual($0, element) } ?? false }
     private var isFrontmost: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
-    private var text: String? { Self.value(element, kAXValueAttribute) as? String }
+    var text: String? { Self.value(element, kAXValueAttribute) as? String }
 
     /// Whether a space belongs before the first dictated word.
     var needsLeadingSpace: Bool {
@@ -81,12 +82,12 @@ final class FieldTarget {
             return !backgroundBlocked && insertThroughAccessibility(s)
         }
         if backgroundBlocked { return false }
-        if insertThroughAccessibility(s) { return true }
+        if !prefersTyping, insertThroughAccessibility(s) { return true }
         // Typing goes to whatever field that app has focused, so it must still be ours,
         // and the result must be visible, otherwise it is never tried again.
-        if isFocusedInItsApp, let before = text {
-            type(s)
-            if changed(from: before, by: s) { lastMethod = "typed in background"; return true }
+        guard isFocusedInItsApp else { return false }
+        if let before = text, BackgroundFocus.with(element, pid: pid, { type(s) }), changed(from: before, by: s) {
+            lastMethod = "typed in background"; prefersTyping = true; return true
         }
         backgroundBlocked = true
         return false

@@ -7,13 +7,14 @@ import SwiftUI
 @MainActor final class Controller: ObservableObject {
     @Published private(set) var dictating = false
     @Published private(set) var preparing = true
-    @Published private(set) var fileName: String?
     var lastTranscript: String { History.shared.entries.first?.text ?? "" }
     @Published private(set) var microphones: [InputDevice] = []
     @Published private(set) var refused: [Shortcut] = []
     @Published private(set) var needsAccessibility = !AXIsProcessTrusted()
     @Published private(set) var needsMicrophone = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
     @Published var useFull: Bool { didSet { prefs.set(useFull, forKey: "useFull"); if useFull { warmUp() } } }
+    @Published var onlyMe: Bool { didSet { prefs.set(onlyMe, forKey: "onlyMe"); if onlyMe { Task { try? await VoicePrint.shared.load() } } } }
+    @Published var cancelsPlayback: Bool { didSet { prefs.set(cancelsPlayback, forKey: "cancelsPlayback") } }
     @Published var clean: Bool { didSet { prefs.set(clean, forKey: "clean") } }
     @Published var microphoneUID: String { didSet { prefs.set(microphoneUID, forKey: "microphone") } }
     @Published private(set) var extra: Shortcut?
@@ -34,6 +35,8 @@ import SwiftUI
 
     init() {
         useFull = prefs.object(forKey: "useFull") as? Bool ?? true
+        onlyMe = prefs.bool(forKey: "onlyMe")
+        cancelsPlayback = prefs.object(forKey: "cancelsPlayback") as? Bool ?? true
         clean = prefs.object(forKey: "clean") as? Bool ?? true
         microphoneUID = prefs.string(forKey: "microphone") ?? ""
         extra = prefs.data(forKey: "extraShortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) }
@@ -52,6 +55,7 @@ import SwiftUI
             catch { overlay.notice("The speech model could not be loaded: \(error.localizedDescription)", seconds: 10) }
             if useFull { try? await FullModel.shared.load() }
             preparing = false
+            if onlyMe { try? await VoicePrint.shared.load() }
         }
     }
 
@@ -74,6 +78,7 @@ import SwiftUI
 
     func toggle() {
         if let session { microphone.stop(); session.stopListening(); dictating = false; return }
+        Learner.shared.stop()
         refresh()
         if needsAccessibility { overlay.notice("Allow Sprechfeld under Accessibility first", seconds: 8); return openPermission("Accessibility") }
         if needsMicrophone { overlay.notice("Allow Sprechfeld to use the microphone first", seconds: 8); return openPermission("Microphone") }
@@ -85,6 +90,7 @@ import SwiftUI
         }
         let s = DictationSession(target: target)
         microphone.deviceUID = microphoneUID.isEmpty ? nil : microphoneUID
+        microphone.cancelsPlayback = cancelsPlayback
         do { try microphone.start(into: s.audio) } catch { return overlay.notice(error.localizedDescription) }
         session = s; dictating = true
         overlay.show(); overlay.model.state = .init(target: target?.appName)
@@ -101,7 +107,7 @@ import SwiftUI
         levelTimer = .scheduledTimer(withTimeInterval: 0.07, repeats: true) { [weak self, weak s] _ in
             MainActor.assumeIsolated { self?.overlay.model.push(s?.audio.level ?? 0) }
         }
-        s.run(transcriber, clean: clean, useFull: useFull)
+        s.run(transcriber, clean: clean, useFull: useFull, me: onlyMe ? Voices.shared.me?.print : nil)
     }
 
     private func overlayButton() {
@@ -112,6 +118,7 @@ import SwiftUI
     func copyLast() { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(lastTranscript, forType: .string) }
 
     private var windows: [String: NSWindow] = [:]
+    func showVoices() { show("Voices", VoicesView(c: self)) }
     func showHistory() { show("History", HistoryView()) }
     func showVocabulary() { Vocabulary.shared.reload(); show("Vocabulary", VocabularyView()) }
     private func show<V: View>(_ title: String, _ view: V) {
@@ -127,19 +134,22 @@ import SwiftUI
     // MARK: Recordings
 
     func chooseFile() {
-        let p = NSOpenPanel(); p.allowedContentTypes = [.audio]; p.message = "Choose a recording to transcribe"
+        let p = NSOpenPanel(); p.allowedContentTypes = [.audio, .mpeg4Movie, .folder]
+        p.canChooseDirectories = true; p.allowsMultipleSelection = true; p.message = "Choose recordings or a folder of recordings"
+        p.prompt = "Transcribe"
         NSApp.activate()
-        if p.runModal() == .OK, let u = p.url { transcribe(u) }
+        if p.runModal() == .OK { transcribe(p.urls) }
     }
 
-    func transcribe(_ file: URL) {
-        guard fileName == nil else { return overlay.notice("Another recording is still being transcribed") }
-        fileName = file.lastPathComponent
-        let clean = clean
+    func transcribe(_ urls: [URL]) {
+        guard Recordings.shared.progress == nil, !urls.isEmpty else { return overlay.notice("Another recording is still being transcribed") }
         Task {
-            defer { fileName = nil }
-            do { NSWorkspace.shared.activateFileViewerSelecting([try await FileTranscriber.transcribe(file, clean: clean)]) }
-            catch { if session == nil { overlay.notice(error.localizedDescription, seconds: 8) } else { NSSound.beep() } }
+            let r = await Recordings.shared.run(urls, clean: clean)
+            if !r.written.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(r.written) }
+            if !Recordings.shared.unknown.isEmpty, Set(Recordings.shared.unknown.map(\.label)).count > 1 || !Voices.shared.known.isEmpty { showVoices() }
+            guard session == nil else { return }
+            if !r.failures.isEmpty { overlay.notice(r.failures.count == 1 ? r.failures[0] : "\(r.failures.count) recordings could not be transcribed", seconds: 10) }
+            else if r.written.isEmpty { overlay.notice(r.skipped > 0 ? "All \(r.skipped) recordings already have a transcript" : "No recordings found") }
         }
     }
 

@@ -24,7 +24,9 @@ import SwiftUI
     func applicationWillTerminate(_ n: Notification) { History.shared.flush(); FullModel.shared.shutDown() }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        for u in urls { if u.isFileURL { controller.transcribe(u) } else if u.host == "toggle" { controller.toggle() } }
+        let files = urls.filter(\.isFileURL)
+        if !files.isEmpty { controller.transcribe(files) }
+        for u in urls { if u.host == "toggle" { controller.toggle() } }
     }
 
     @objc private func clicked() {
@@ -61,7 +63,7 @@ import SwiftUI
         }
         add(c.dictating ? "Stop dictation" : "Start dictation", c.dictating ? "stop.fill" : "mic.fill") { c.toggle() }
         add("Copy last dictation", "doc.on.doc", enabled: !c.lastTranscript.isEmpty) { c.copyLast() }
-        add("Transcribe a recording…", "waveform", enabled: c.fileName == nil) { c.chooseFile() }
+        add("Transcribe recordings…", "waveform", enabled: Recordings.shared.progress == nil) { c.chooseFile() }
         menu.addItem(.separator())
         add("GPU, best accuracy", on: c.useFull) { c.useFull = true }
         add("Neural Engine, low power", on: !c.useFull) { c.useFull = false }
@@ -70,6 +72,7 @@ import SwiftUI
         add("System default", on: c.microphoneName == "System default", to: m) { c.microphoneUID = "" }
         for d in c.microphones { add(d.name, on: d.uid == c.microphoneUID, to: m) { c.microphoneUID = d.uid } }
         add("History…", "clock") { c.showHistory() }
+        add("Voices…", "person.wave.2") { c.showVoices() }
         add("Vocabulary…", "character.book.closed") { c.showVocabulary() }
         menu.addItem(.separator())
         add("Quit Sprechfeld") { NSApp.terminate(nil) }

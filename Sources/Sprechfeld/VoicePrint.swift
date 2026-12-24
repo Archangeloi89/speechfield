@@ -1,0 +1,45 @@
+import CoreML
+import FluidAudio
+import Foundation
+
+/// Speaker models on this Mac: voice fingerprints and "who spoke when".
+actor VoicePrint {
+    static let shared = VoicePrint()
+    private var manager: OfflineDiarizerManager?
+    private var loading: Task<OfflineDiarizerModels, Error>?
+
+    static var directory: URL {
+        if let p = ProcessInfo.processInfo.environment["SPRECHFELD_VOICES"] { return URL(fileURLWithPath: p) }
+        return Bundle.main.resourceURL!.appendingPathComponent("voices")
+    }
+
+    func load() async throws { _ = try await ready() }
+
+    private func ready() async throws -> OfflineDiarizerManager {
+        if let manager { return manager }
+        if loading == nil { loading = Task { try await OfflineDiarizerModels.load(from: Self.directory) } }
+        let models: OfflineDiarizerModels
+        do { models = try await loading!.value } catch { loading = nil; throw error }
+        if let manager { return manager }
+        let m = OfflineDiarizerManager(); m.initialize(models: models); manager = m
+        return m
+    }
+
+    /// One unit-length fingerprint per span (seconds).
+    func prints(_ audio: [Float], _ spans: [Range<TimeInterval>]) async throws -> [[Float]] {
+        try await ready().embedSpans(audioSource: ArrayAudioSampleSource(samples: audio), spans: spans).map(Self.unit)
+    }
+
+    func diarize(_ file: URL) async throws -> DiarizationResult { try await ready().process(file) }
+
+    static func unit(_ v: [Float]) -> [Float] {
+        let n = v.reduce(0) { $0 + $1 * $1 }.squareRoot()
+        return n > 0 ? v.map { $0 / n } : v
+    }
+    static func similarity(_ a: [Float], _ b: [Float]) -> Float { a.count == b.count ? zip(a, b).reduce(0) { $0 + $1.0 * $1.1 } : -1 }
+    static func mean(_ v: [[Float]]) -> [Float] {
+        guard var s = v.first else { return [] }
+        for x in v.dropFirst() where x.count == s.count { for i in s.indices { s[i] += x[i] } }
+        return unit(s)
+    }
+}

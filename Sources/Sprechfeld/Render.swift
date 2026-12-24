@@ -11,7 +11,7 @@ import SwiftUI
     History.shared.record(UUID(), app: "Notes", text: "Please check the latest build before lunch.")
     History.shared.record(UUID(), app: "Mail", text: "Guten Morgen. Können wir das Treffen auf Donnerstag um halb vier verschieben?")
     for dark in [false, true] {
-        for (name, view) in [("panel", AnyView(PanelView(c: c) {})), ("overlay", AnyView(OverlayView(model: m) {}.padding(12))), ("history", AnyView(HistoryView().frame(width: 460, height: 380))), ("vocabulary", AnyView(VocabularyView().frame(width: 460, height: 360)))] {
+        for (name, view) in [("panel", AnyView(PanelView(c: c) {})), ("overlay", AnyView(OverlayView(model: m) {}.padding(12))), ("voices", AnyView(VoicesView(c: c).frame(width: 500, height: 420))), ("history", AnyView(HistoryView().frame(width: 460, height: 380))), ("vocabulary", AnyView(VocabularyView().frame(width: 460, height: 360)))] {
             let host = NSHostingView(rootView: view.background(dark ? Color(white: 0.16) : Color(white: 0.96)))
             let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -5000, y: -5000), size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
             w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua); w.contentView = host

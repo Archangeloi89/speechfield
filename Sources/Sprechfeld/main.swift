@@ -22,12 +22,21 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
         }
     }
     let session = DictationSession(target: target)
+    // The run loop below must own the main thread, so nothing here may be awaited.
+    let myVoice = args.contains("--only-me") ? Voices.shared.me?.print : nil
     let t0 = Date()
     session.log = { print(String(format: "%5.1fs ", Date().timeIntervalSince(t0)) + $0) }
-    session.onEnd = { text, error in print("RESULT: \(text)"); if let error { print("ERROR: \(error)") }; History.shared.flush(); FullModel.shared.shutDown(); exit(error == nil ? 0 : 1) }
+    session.onEnd = { text, error in print("RESULT: \(text)"); if let error { print("ERROR: \(error)") }
+        if args.contains("--learn"), error == nil, session.field != nil {
+            Learner.shared.log = { print($0) }
+            Learner.shared.onDone = { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Vocabulary.shared.terms.forEach { print("TERM " + $0.line) }; History.shared.flush(); FullModel.shared.shutDown(); exit(0) } }
+            print("watching"); return
+        }
+        History.shared.flush(); FullModel.shared.shutDown(); exit(error == nil ? 0 : 1) }
     if let v = ProcessInfo.processInfo.environment["SPRECHFELD_VOCABULARY"] { Vocabulary.shared.apply(Vocabulary.parse(try String(contentsOfFile: v, encoding: .utf8))) }
     if target == nil { session.discardOutput() }
-    session.run(LiveTranscriber(), clean: true, useFull: !args.contains("--nano"))
+    session.run(LiveTranscriber(), clean: true, useFull: !args.contains("--nano"),
+                me: myVoice)
     Thread.detachNewThread {
         for s in stride(from: 0, to: samples.count, by: 800) {
             session.audio.append(Array(samples[s..<min(s + 800, samples.count)])); usleep(50_000)
@@ -38,13 +47,32 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
     RunLoop.main.run()
 }
 
-// Test mode: Sprechfeld --file recording.m4a
-if let i = CommandLine.arguments.firstIndex(of: "--file") {
-    let t = Date()
-    let out = try await FileTranscriber.transcribe(URL(fileURLWithPath: CommandLine.arguments[i + 1]), clean: true)
-    print(String(format: "%.1fs ", Date().timeIntervalSince(t)) + out.path); FullModel.shared.shutDown(); exit(0)
+// Test mode: Sprechfeld --learn-from <transcript> <corrected field text> [...more pairs]
+if let i = CommandLine.arguments.firstIndex(of: "--learn-from") {
+    let a = Array(CommandLine.arguments[(i + 1)...])
+    Learner.shared.log = { print("  " + $0) }
+    Vocabulary.shared.reload(); RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    for k in stride(from: 0, to: a.count - 1, by: 2) {
+        print(a[k], "=>", a[k + 1], Learner.fixes(from: a[k], to: a[k + 1]).map { "\($0.heard)→\($0.word)" })
+        Learner.shared.learn(transcript: a[k], before: "", after: a[k + 1]); RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    }
+    Vocabulary.shared.terms.forEach { print("TERM " + $0.line) }
+    exit(0)
 }
 
+// Test mode: Sprechfeld --file <recordings or folders> [--name "Speaker 1=Anna"]
+if let i = CommandLine.arguments.firstIndex(of: "--file") {
+    let t = Date(), rest = Array(CommandLine.arguments[(i + 1)...]), n = rest.firstIndex(of: "--name") ?? rest.count
+    let r = await Recordings.shared.run(rest[..<n].map { URL(fileURLWithPath: $0) }, clean: true)
+    print(String(format: "%.1fs, written %d, skipped %d ", Date().timeIntervalSince(t), r.written.count, r.skipped), r.failures)
+    if let v = ProcessInfo.processInfo.environment["SPRECHFELD_VOCABULARY"] { Vocabulary.shared.apply(Vocabulary.parse(try String(contentsOfFile: v, encoding: .utf8))) }
+    for x in rest.dropFirst(n + 1) {
+        let p = x.split(separator: "=").map(String.init)
+        if let u = Recordings.shared.unknown.first(where: { $0.label == p[0] }) { Recordings.shared.name(u, p[1]) }
+    }
+    for u in r.written { print("--- \(u.lastPathComponent)\n" + ((try? String(contentsOf: u, encoding: .utf8)) ?? "")) }
+    FullModel.shared.shutDown(); exit(0)
+}
 // Build step: Sprechfeld --icon <iconset folder>
 if let i = CommandLine.arguments.firstIndex(of: "--icon") {
     for (n, s) in [(16, 1), (16, 2), (32, 1), (32, 2), (128, 1), (128, 2), (256, 1), (256, 2), (512, 1), (512, 2)] {
@@ -56,6 +84,49 @@ if let i = CommandLine.arguments.firstIndex(of: "--icon") {
 }
 // Design check: Sprechfeld --render <folder>
 if let i = CommandLine.arguments.firstIndex(of: "--render") { try renderViews(to: URL(fileURLWithPath: CommandLine.arguments[i + 1])); exit(0) }
+
+// Build step: downloads the speaker models into <folder>.
+if let i = CommandLine.arguments.firstIndex(of: "--fetch-voices") {
+    _ = try await OfflineDiarizerModels.load(from: URL(fileURLWithPath: CommandLine.arguments[i + 1])); exit(0)
+}
+// Test mode: opens the microphone for one second and reports only how much arrived.
+if CommandLine.arguments.contains("--mic") {
+    for cancel in [false, true] {
+        let m = Microphone(), b = AudioBuffer16k(); m.cancelsPlayback = cancel
+        do { try m.start(into: b); RunLoop.main.run(until: Date().addingTimeInterval(1.2)); m.stop(); print("cancel \(cancel): \(b.take().0.count) samples") }
+        catch { print("cancel \(cancel): \(error)") }
+    }
+    exit(0)
+}
+
+// Test mode: Sprechfeld --learn-me recording.wav
+if let i = CommandLine.arguments.firstIndex(of: "--learn-me") {
+    let a = try await FileTranscriber.audio(URL(fileURLWithPath: CommandLine.arguments[i + 1])), n = a.count / 48000
+    Voices.shared.learnMe(VoicePrint.mean(try await VoicePrint.shared.prints(a, (0..<n).map { Double($0) * 3..<Double($0) * 3 + 3 }))); exit(0)
+}
+// Calibration: Sprechfeld --voices <folder with one sub-folder of recordings per speaker>
+if let i = CommandLine.arguments.firstIndex(of: "--voices") {
+    let root = URL(fileURLWithPath: CommandLine.arguments[i + 1]), fm = FileManager.default
+    var people: [String: [Float]] = [:]
+    for d in try fm.contentsOfDirectory(atPath: root.path).sorted() where !d.hasPrefix(".") {
+        let files = (fm.enumerator(at: root.appendingPathComponent(d), includingPropertiesForKeys: nil)!.allObjects as! [URL]).filter { $0.pathExtension == "flac" }.sorted { $0.path < $1.path }
+        people[d] = try files.reduce(into: []) { if $0.count < 16000 * 60 { $0 += try FileTranscriber.samples($1) } }
+    }
+    func spans(_ from: Double, _ to: Double, _ n: Double) -> [Range<Double>] { stride(from: from, to: to - n, by: n).map { $0..<($0 + n) } }
+    var profile: [String: [Float]] = [:]
+    for (k, a) in people { profile[k] = VoicePrint.mean(try await VoicePrint.shared.prints(a, spans(0, 15, 5))) }
+    for n in [1.0, 1.5, 2.0, 3.0, 5.0] {
+        var same: [Float] = [], other: [Float] = []; let t = Date(); var count = 0
+        for (k, a) in people {
+            let e = try await VoicePrint.shared.prints(a, spans(20, min(Double(a.count) / 16000, 50), n)); count += e.count
+            for x in e { for (p, v) in profile { if p == k { same.append(VoicePrint.similarity(x, v)) } else { other.append(VoicePrint.similarity(x, v)) } } }
+        }
+        same.sort(); other.sort()
+        func q(_ v: [Float], _ p: Double) -> String { String(format: "%.2f", v[min(v.count - 1, Int(Double(v.count) * p))]) }
+        print("\(n)s: same 1%=\(q(same, 0.01)) 5%=\(q(same, 0.05)) 50%=\(q(same, 0.5)) | other 50%=\(q(other, 0.5)) 95%=\(q(other, 0.95)) 99%=\(q(other, 0.99)) max=\(q(other, 1)) | \(Int(Date().timeIntervalSince(t) * 1000 / Double(count))) ms each")
+    }
+    exit(0)
+}
 
 let app = NSApplication.shared
 let delegate = AppDelegate()

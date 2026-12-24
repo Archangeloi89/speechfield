@@ -9,7 +9,7 @@ cp .build/release/Sprechfeld $C/MacOS/; cp Vendor/lib/libtranscribe.dylib $C/Fra
 install_name_tool -delete_rpath "$PWD/Vendor/lib" $C/MacOS/Sprechfeld
 cp -R .build/release/*.bundle $C/Resources/ 2>/dev/null || true
 cp Vendor/LICENSE-* $C/Resources/
-cp -cR $MODELS/nano/q8 $C/Resources/nano; cp -c $MODELS/cohere-transcribe-2.0-Q4_K_M.gguf $C/Resources/
+cp -cR $MODELS/nano/q8 $C/Resources/nano; cp -cR $MODELS/voices $C/Resources/voices; cp -c $MODELS/cohere-transcribe-2.0-Q4_K_M.gguf $C/Resources/
 T=$(mktemp -d); mkdir $T/i.iconset; .build/release/Sprechfeld --icon $T/i.iconset; iconutil -c icns -o $C/Resources/Sprechfeld.icns $T/i.iconset; rm -rf $T
 codesign --force --options runtime --timestamp -s "$ID" $C/Frameworks/libtranscribe.dylib
 codesign --force --options runtime --timestamp --entitlements Resources/entitlements.plist -s "$ID" $A

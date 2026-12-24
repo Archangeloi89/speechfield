@@ -1,6 +1,8 @@
 import Foundation
 import TranscribeCpp
 
+struct SpokenWord: Sendable, Equatable { var text: String; var start: Double; var end: Double }
+
 /// Cohere Transcribe 2.0 (2B, 4-bit) on the GPU. The weights stay memory-mapped, so macOS
 /// can take the memory back at any time and reloading is quick.
 final class FullModel: @unchecked Sendable {
@@ -47,11 +49,14 @@ final class FullModel: @unchecked Sendable {
         }
     }
 
-    /// Live dictation uses Nano while a recording has the full model.
-    func transcribeFile(_ audio: [Float], language: String?, clean: Bool) async throws -> String {
+    /// A whole recording, word by word. Live dictation uses Nano while this runs.
+    func words(_ audio: [Float], clean: Bool) async throws -> [SpokenWord] {
         lock.withLock { _reserved = true }
         defer { lock.withLock { _reserved = false } }
-        return try await transcribe(audio, language: language, clean: clean)
+        return try await perform {
+            try $0.run(audio, options: RunOptions(timestamps: .word, transcriptStyle: clean ? .clean : .verbatim)).words
+                .map { SpokenWord(text: $0.text.trimmingCharacters(in: .whitespaces), start: Double($0.t0Ms) / 1000, end: Double($0.t1Ms) / 1000) }
+        }
     }
 
     /// The GPU runtime aborts at exit unless its model is released first.

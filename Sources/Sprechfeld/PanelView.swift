@@ -3,6 +3,8 @@ import SwiftUI
 /// The panel under the menu bar icon.
 struct PanelView: View {
     @ObservedObject var c: Controller
+    @ObservedObject private var voices = Voices.shared
+    @ObservedObject private var recordings = Recordings.shared
     var close: () -> Void
     @Environment(\.colorScheme) private var scheme
     private var tint: Color { scheme == .dark ? Color(red: 0.20, green: 0.56, blue: 0.56) : Color(red: 0.10, green: 0.42, blue: 0.43) }
@@ -46,13 +48,21 @@ struct PanelView: View {
                         }
                     }
                 }
-                row("Vocabulary") { Button("Edit…") { close(); after { c.showVocabulary() } }.controlSize(.small) }
-                row("Skip “um” and repeats") { Toggle("Skip “um” and repeats", isOn: $c.clean).toggleStyle(.switch).controlSize(.mini).tint(tint) }
-                row("Second shortcut") {
-                    Button(c.extra?.name ?? "Add…") { close(); after { c.recordShortcut() } }.controlSize(.small)
+                row("Only my voice") {
+                    Toggle("Only my voice", isOn: Binding(get: { c.onlyMe && voices.me != nil }, set: { on in
+                        c.onlyMe = on
+                        if on, voices.me == nil { close(); after { c.showVoices() } }
+                    })).toggleStyle(.switch).controlSize(.mini).tint(tint)
                 }
-                row("History") { Button("Open…") { close(); after { c.showHistory() } }.controlSize(.small) }
+                row("Ignore sound from this Mac") { Toggle("Ignore sound from this Mac", isOn: $c.cancelsPlayback).toggleStyle(.switch).controlSize(.mini).tint(tint) }
+                row("Skip “um” and repeats") { Toggle("Skip “um” and repeats", isOn: $c.clean).toggleStyle(.switch).controlSize(.mini).tint(tint) }
                 ForEach(c.refused, id: \.name) { Text("\($0.name) is used by another app").font(.caption).foregroundStyle(.orange) }
+            }
+
+            HStack(spacing: 8) {
+                tool("History", "clock") { c.showHistory() }
+                tool("Vocabulary", "character.book.closed") { c.showVocabulary() }
+                tool("Voices", "person.wave.2") { c.showVoices() }
             }
 
             if !c.lastTranscript.isEmpty {
@@ -68,10 +78,14 @@ struct PanelView: View {
             Divider()
             HStack {
                 Button { close(); after { c.chooseFile() } } label: {
-                    Label(c.fileName.map { "Transcribing \($0)" } ?? "Transcribe a recording…", systemImage: "waveform").lineLimit(1)
-                }.disabled(c.fileName != nil)
+                    Label(recordings.progress ?? "Transcribe recordings…", systemImage: "waveform").lineLimit(1).truncationMode(.middle)
+                }.disabled(recordings.progress != nil)
+                if recordings.progress != nil {
+                    Button { recordings.stop() } label: { Image(systemName: "stop.circle") }.help("Stop after this recording").accessibilityLabel("Stop after this recording")
+                }
                 Spacer()
                 Menu {
+                    Button(c.extra.map { "Second shortcut: \($0.name)…" } ?? "Add a second shortcut…") { close(); after { c.recordShortcut() } }
                     Toggle("Open at login", isOn: $c.openAtLogin)
                     Divider()
                     Button("Quit Sprechfeld") { NSApp.terminate(nil) }
@@ -86,6 +100,14 @@ struct PanelView: View {
 
     private func row<V: View>(_ title: String, @ViewBuilder _ control: () -> V) -> some View {
         HStack { Text(title); Spacer(minLength: 12); control().labelsHidden().fixedSize(horizontal: false, vertical: true).frame(maxWidth: 170, alignment: .trailing) }
+    }
+
+    private func tool(_ title: String, _ icon: String, _ f: @escaping () -> Void) -> some View {
+        Button { close(); after(f) } label: {
+            VStack(spacing: 4) { Image(systemName: icon).frame(height: 16); Text(title).font(.caption) }
+                .frame(maxWidth: .infinity).frame(height: 48)
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9)).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 
     private func engine(_ title: String, _ detail: String, _ icon: String, full: Bool) -> some View {

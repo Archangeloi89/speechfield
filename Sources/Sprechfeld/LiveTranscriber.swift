@@ -32,12 +32,12 @@ actor LiveTranscriber {
     struct Update { let commit: String; let tentative: String }
 
     /// Runs until `source` is finished and drained.
-    func run(source: AudioBuffer16k, clean: Bool, useFull: Bool,
+    func run(source: AudioBuffer16k, clean: Bool, useFull: Bool, me: [Float]?,
              onUpdate: @escaping @Sendable (Update) -> Void) async throws {
         if useFull { Task { try? await FullModel.shared.load() } }
         func read(_ audio: [Float]) async throws -> String {
             let text = try await recognise(audio)
-            return await MainActor.run { Vocabulary.shared.correct(text) }
+            return await MainActor.run { Vocabulary.shared.correct(text, live: true) }
         }
         func recognise(_ audio: [Float]) async throws -> String {
             // Whichever model is ready first; a loaded full model gets a one second head start.
@@ -57,6 +57,7 @@ actor LiveTranscriber {
                 transcriptMode: clean ? .clean : .verbatim).text
         }
         fullPasses = 0; nanoPasses = 0
+        var gate = me.map(VoiceGate.init(me:))
         let rate = 16000, step = rate * 2 / 5
         var committer = WordCommitter()
         var window: [Float] = []
@@ -64,7 +65,8 @@ actor LiveTranscriber {
         var lastWords: [String] = []
         var unchanged = 0                 // samples since the words last changed
         while true {
-            let (fresh, finished) = source.take()
+            var (fresh, finished) = source.take()
+            if gate != nil { fresh = await gate!.feed(fresh, finished: finished) }
             window += fresh
             if !finished && window.count - seen < step {
                 try await Task.sleep(for: .milliseconds(40)); continue

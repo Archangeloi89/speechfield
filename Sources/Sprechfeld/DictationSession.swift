@@ -23,14 +23,27 @@ final class DictationSession: @unchecked Sendable {
     private let startApp = NSWorkspace.shared.frontmostApplication?.processIdentifier
     private let startTime = Date()
 
+    /// The field and what it held before, for learning from corrections afterwards.
+    private(set) var field: FieldTarget?      // writer queue; stable once the session has ended
+    private(set) var before = ""
+
     init(target: FieldTarget?) { self.target = target; state.target = target?.appName }
 
-    func run(_ transcriber: LiveTranscriber, clean: Bool, useFull: Bool) {
-        writer.async { self.pump() }
+    private func remember(_ f: FieldTarget) {
+        field = f; before = f.text ?? ""
+        let pid = f.pid
+        DispatchQueue.global(qos: .utility).async {
+            let seen = ScreenText.read(pid: pid)
+            DispatchQueue.main.async { Vocabulary.shared.see(seen); self.log?("read \(seen.count) characters on screen") }
+        }
+    }
+
+    func run(_ transcriber: LiveTranscriber, clean: Bool, useFull: Bool, me: [Float]? = nil) {
+        writer.async { if let t = self.target { self.remember(t) }; self.pump() }
         Task {
             var failure: Error?
             do {
-                try await transcriber.run(source: audio, clean: clean, useFull: useFull) { [weak self] u in
+                try await transcriber.run(source: audio, clean: clean, useFull: useFull, me: me) { [weak self] u in
                     self?.writer.async {
                         guard let self else { return }
                         self.outbox += u.commit; self.transcript += u.commit
@@ -61,7 +74,7 @@ final class DictationSession: @unchecked Sendable {
 
     private func pump() {
         if finished() { return }
-        if target == nil, !discards, case .field(let f) = FieldTarget.current(pid: Date().timeIntervalSince(startTime) < 3 ? startApp : nil) { target = f; state.target = f.appName }
+        if target == nil, !discards, case .field(let f) = FieldTarget.current(pid: Date().timeIntervalSince(startTime) < 3 ? startApp : nil) { target = f; state.target = f.appName; remember(f) }
         deliver()
         writer.asyncAfter(deadline: .now() + .milliseconds(150)) { self.pump() }
     }
@@ -82,8 +95,12 @@ final class DictationSession: @unchecked Sendable {
 
     private func finished() -> Bool {
         guard cancelled || (transcribed && (outbox.isEmpty || failure != nil)) else { return false }
-        let t = transcript, f = failure
-        DispatchQueue.main.async { self.onEnd?(t, f) }
+        let t = transcript, f = failure, written = !cancelled && f == nil
+        DispatchQueue.main.async {
+            Vocabulary.shared.see("")
+            if written, let field = self.field { Learner.shared.watch(field, transcript: t, before: self.before) }
+            self.onEnd?(t, f)
+        }
         return true
     }
 
