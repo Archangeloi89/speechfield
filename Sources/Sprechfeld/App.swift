@@ -17,11 +17,11 @@ import SwiftUI
         popover.behavior = .transient
         popover.contentViewController = NSHostingController(rootView: PanelView(c: controller) { [weak self] in self?.popover.performClose(nil) })
         (popover.contentViewController as? NSHostingController<PanelView>)?.sizingOptions = .preferredContentSize
-        watch = controller.$dictating.sink { [weak self] on in self?.item.button?.image = Mark.menuBar(recording: on) }
+        watch = controller.$dictating.combineLatest(Updater.shared.$available).sink { [weak self] on, update in self?.item.button?.image = Mark.menuBar(recording: on, update: update != nil) }
         controller.start()
     }
 
-    func applicationWillTerminate(_ n: Notification) { History.shared.flush(); FullModel.shared.shutDown() }
+    func applicationWillTerminate(_ n: Notification) { History.shared.flush(); FullModel.shared.shutDown(); Updater.shared.discard() }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         let files = urls.filter(\.isFileURL)
@@ -75,6 +75,7 @@ import SwiftUI
         add("Voices…", "person.wave.2") { c.showVoices() }
         add("Vocabulary…", "character.book.closed") { c.showVocabulary() }
         menu.addItem(.separator())
+        if let r = Updater.shared.available, !Updater.shared.isWorking { add("Install update (build \(r.build))", "arrow.down.circle") { Updater.shared.install() } }
         add("Quit Speechfield") { NSApp.terminate(nil) }
         item.menu = menu; item.button?.performClick(nil); item.menu = nil
     }

@@ -2,6 +2,7 @@ import SwiftUI
 
 /// The panel under the menu bar icon.
 struct PanelView: View {
+    @ObservedObject private var updater = Updater.shared
     @ObservedObject var c: Controller
     @ObservedObject private var voices = Voices.shared
     @ObservedObject private var recordings = Recordings.shared
@@ -77,6 +78,15 @@ struct PanelView: View {
                 }
             }
 
+            if let r = updater.available {
+                Divider()
+                HStack {
+                    Label(updater.status ?? (updater.waiting ? "Installs after this dictation" : "Build \(r.build) is ready"), systemImage: "arrow.down.circle.fill").font(.callout)
+                    Spacer()
+                    if !updater.isWorking, !updater.waiting { Button("Install") { close(); updater.install() }.controlSize(.small) }
+                }
+            }
+
             Divider()
             HStack {
                 Button { close(); after { c.chooseFile() } } label: {
@@ -93,6 +103,11 @@ struct PanelView: View {
                         Button("Add shortcut…") { close(); after { c.recordShortcut() } }
                     }
                     Toggle("Open at login", isOn: $c.openAtLogin)
+                    Section("Speechfield \(Updater.version), build \(Updater.build)") {
+                        if let r = updater.available { Button("Install update (build \(r.build))") { close(); updater.install() }.disabled(updater.isWorking || updater.waiting) }
+                        else { Button("Check for updates…") { close(); Task { await updater.check(manual: true) } }.disabled(updater.isWorking) }
+                        Toggle("Update automatically", isOn: $updater.automatic)
+                    }
                     Divider()
                     Button("Quit Speechfield") { NSApp.terminate(nil) }
                 } label: { Image(systemName: "gearshape") }

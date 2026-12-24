@@ -1,0 +1,12 @@
+Copyright © 2026 Jiri Arion Rose.
+
+Speechfield has separate source and app licenses:
+
+- Source, tests, scripts, and original repository assets: LICENSE-SOURCE.txt.
+- Unmodified official app: LICENSE-APP.txt.
+
+Everyone may run the unmodified app, including at work. Commercial adaptation, sale of derivatives, or commercial code incorporation requires separate written permission. Noncommercial source modification and sharing are permitted subject to the source terms. This project is source-available, not open source.
+
+The speech models and other third-party components keep their own licenses: THIRD-PARTY.md.
+
+Read both full licenses. This file is an index, not a replacement for their terms.

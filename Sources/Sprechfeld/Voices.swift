@@ -51,6 +51,7 @@ struct Voice: Codable, Identifiable, Equatable {
     @Published private(set) var seconds: Double?       // speech collected; nil when not recording
     @Published private(set) var problem: String?
     static let goal = 15.0
+    private(set) static var isRecording = false
     private let microphone = Microphone()
     private var buffer = AudioBuffer16k()
     private var speech: [Float] = []
@@ -61,10 +62,10 @@ struct Voice: Codable, Identifiable, Equatable {
         self.person = person; problem = nil; speech = []; buffer = AudioBuffer16k()
         microphone.deviceUID = microphoneUID.isEmpty ? nil : microphoneUID
         do { try microphone.start(into: buffer) } catch { problem = error.localizedDescription; return }
-        seconds = 0
+        seconds = 0; Self.isRecording = true
         timer = .scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.collect() } }
     }
-    func cancel() { timer?.invalidate(); microphone.stop(); seconds = nil; speech = [] }
+    func cancel() { timer?.invalidate(); microphone.stop(); if seconds != nil { Self.isRecording = false }; seconds = nil; speech = [] }
 
     private func collect() {
         let new = buffer.take().0

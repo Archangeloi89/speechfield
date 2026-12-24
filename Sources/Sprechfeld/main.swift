@@ -213,6 +213,26 @@ if let i = CommandLine.arguments.firstIndex(of: "--compare") {
     }
     FullModel.shared.shutDown(); exit(0)
 }
+// Test mode: a whole update from files instead of GitHub.
+//   Speechfield --test-update <app to replace> <folder with zip and SHA256SUMS.txt> <version> <build> [--unnotarized]
+if let i = CommandLine.arguments.firstIndex(of: "--test-update") {
+    let a = CommandLine.arguments, app = URL(fileURLWithPath: a[i + 1]), folder = URL(fileURLWithPath: a[i + 2]), name = "Speechfield-\(a[i + 3])-\(a[i + 4]).zip"
+    var assets: [String: URL] = [:]
+    for f in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) { assets[f.lastPathComponent] = f }
+    let r = Updater.Release(version: a[i + 3], build: a[i + 4], page: folder, zip: folder.appendingPathComponent(name), zipName: name, sums: folder.appendingPathComponent("SHA256SUMS.txt"), info: nil, assets: assets)
+    let t = Date(), current = Bundle(url: app)?.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+    do {
+        let s = try await Updater.prepare(r, into: app, current: current, needsNotarization: !a.contains("--unnotarized")) { print("  " + $0) }
+        try Updater.replace(app, with: s.app, keeping: s.work, asking: false); try FileManager.default.removeItem(at: s.work)
+        print(String(format: "UPDATED %@ to %@ in %.1f s", current, s.build, Date().timeIntervalSince(t)))
+    } catch { print("REFUSED: \(error.localizedDescription)") }
+    exit(0)
+}
+// Test mode: which releases are offered.  Speechfield --test-release <file with GitHub's answer> <current build>
+if let i = CommandLine.arguments.firstIndex(of: "--test-release") {
+    let r = Updater.release(from: try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[i + 1])), newerThan: CommandLine.arguments[i + 2])
+    print(r.map { "offered: \($0.version) build \($0.build), \($0.zip.absoluteString), \($0.assets.count) files" } ?? "nothing offered"); exit(0)
+}
 // Test mode: how soon after a press sound arrives. Reports timings only.
 if CommandLine.arguments.contains("--mic") {
     func wait(_ t: Double) { RunLoop.main.run(until: Date().addingTimeInterval(t)) }

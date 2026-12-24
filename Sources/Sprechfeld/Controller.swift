@@ -54,6 +54,9 @@ import SwiftUI
             MainActor.assumeIsolated { if self?.session == nil { FullModel.shared.unloadIfIdle(for: 600) } }
         }
         idle.tolerance = 30
+        Updater.shared.isBusy = { [weak self] in self?.session != nil || Recordings.shared.progress != nil || Enrollment.isRecording }
+        Updater.shared.notify = { [weak self] s in if self?.session == nil { self?.overlay.notice(s) } }
+        Updater.shared.start()
         Task {
             _ = await Microphone.requestAccess(); refresh()
             do { try await transcriber.load() }
