@@ -2,10 +2,11 @@ import AppKit
 import Combine
 import SwiftUI
 
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let controller = Controller()
     private var item: NSStatusItem!
     private let popover = NSPopover()
+    private let clickAway = ClickAway()
     private var watch: AnyCancellable?
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -15,7 +16,7 @@ import SwiftUI
         item.button?.toolTip = "Speechfield"
         item.button?.target = self; item.button?.action = #selector(clicked)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        popover.behavior = .transient
+        popover.behavior = .transient; popover.delegate = self
         popover.contentViewController = NSHostingController(rootView: PanelView(c: controller) { [weak self] in self?.popover.performClose(nil) })
         (popover.contentViewController as? NSHostingController<PanelView>)?.sizingOptions = .preferredContentSize
         watch = controller.$dictating.combineLatest(Updater.shared.$available).sink { [weak self] on, update in self?.item.button?.image = Mark.menuBar(recording: on, update: update != nil) }
@@ -38,8 +39,11 @@ import SwiftUI
         if popover.isShown { popover.performClose(nil) } else {
             popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
+            clickAway.start(icon: { [weak b] in b?.window?.frame }) { [weak self] in self?.popover.close() }
         }
     }
+
+    func popoverDidClose(_ n: Notification) { clickAway.stop() }
 
     // MARK: Quick menu (right-click)
 

@@ -292,6 +292,19 @@ if CommandLine.arguments.contains("--test-wait") {
     try? await Task.sleep(for: .seconds(2)); print("still waiting:", u.waiting); busy = false; t = Date()
     try? await Task.sleep(for: .seconds(2)); print("waiting:", u.waiting); exit(0)
 }
+// Test mode: does the panel close when another app comes to the front, and does the Dock answer?  Needs no clicks.
+if CommandLine.arguments.contains("--test-away") {
+    let a = NSApplication.shared; a.setActivationPolicy(.accessory)
+    let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 60, height: 30), styleMask: .borderless, backing: .buffered, defer: false); w.alphaValue = 0.01; w.orderFrontRegardless()
+    let p = NSPopover(), away = ClickAway(); p.animates = false; p.behavior = .transient; p.contentViewController = NSViewController(); p.contentViewController!.view = NSView(frame: NSRect(x: 0, y: 0, width: 80, height: 40))
+    func pause(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+    func post(_ app: NSRunningApplication?) { NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil, userInfo: app.map { [NSWorkspace.applicationUserInfoKey: $0] }); pause(0.2) }
+    p.show(relativeTo: w.contentView!.bounds, of: w.contentView!, preferredEdge: .maxY); pause(0.3); print("open:", p.isShown)
+    away.start(icon: { nil }) { p.close() }
+    post(.current); print("own app comes to the front, still open:", p.isShown)
+    post(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first); print("another app comes to the front, closed:", !p.isShown)
+    let d = WindowsAside(); d.start(); print("trusted:", AXIsProcessTrusted(), "| Dock:", d.results.map(\.rawValue)); d.stop(); exit(0)
+}
 // Test mode: how soon after a press sound arrives. Reports timings only.
 if CommandLine.arguments.contains("--mic") {
     func wait(_ t: Double) { RunLoop.main.run(until: Date().addingTimeInterval(t)) }

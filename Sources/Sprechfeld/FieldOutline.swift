@@ -11,22 +11,30 @@ import ApplicationServices
     private var clips: [AXUIElement] = []       // queue
     private var timer: Timer?
     private var busy = false
+    private let aside = WindowsAside()
+    private var switched: NSObjectProtocol?
     private var last: Place?, calm = 0, tick = 0
 
     init() {
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false
         panel.ignoresMouseEvents = true; panel.hidesOnDeactivate = false; panel.animationBehavior = .none
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
         let v = NSView(); v.wantsLayer = true; v.layer?.borderWidth = 1.5; v.layer?.borderColor = NSColor(srgbRed: 0.27, green: 0.62, blue: 0.62, alpha: 0.65).cgColor
         v.setAccessibilityHidden(true); panel.contentView = v
+        aside.onChange = { [weak self] in guard let self else { return }; self.calm = 0; if self.aside.active { self.panel.orderOut(nil) } else { self.look() } }
+        switched = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated { if app?.bundleIdentifier != "com.apple.finder" { self?.aside.clear() }; self?.calm = 0; self?.look() }
+        }
     }
 
     func follow(_ f: FieldTarget?) {
         if f == nil, field == nil { return }
         if let f, let field, CFEqual(f.element, field.element) { return }
         field = f; timer?.invalidate(); timer = nil; panel.orderOut(nil)
-        guard let f else { return }
+        guard let f else { return aside.stop() }
+        aside.start()
         queue.async { self.clips = Self.clips(of: f.element) }
         let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
         RunLoop.main.add(t, forMode: .common); timer = t; look()
@@ -37,16 +45,16 @@ import ApplicationServices
         tick += 1
         guard !busy, calm < 10 || tick % 4 == 0, let f = field else { return }
         busy = true
-        let own = panel.windowNumber
+        let own = panel.windowNumber, front = NSWorkspace.shared.frontmostApplication
         queue.async {
-            let place = Self.place(f.element, self.clips), onTop = place.map { Self.isDirectlyAbove(own, $0.window) } ?? false
+            let place = WindowsAside.desktopIsInFront(front) ? nil : Self.place(f.element, self.clips), onTop = place.map { Self.isDirectlyAbove(own, $0.window) } ?? false
             DispatchQueue.main.async { MainActor.assumeIsolated { self.busy = false; if self.field === f { self.show(place, onTop) } } }
         }
     }
 
     private func show(_ p: Place?, _ onTop: Bool) {
         calm = p == last && onTop ? calm + 1 : 0; last = p
-        guard let p, let top = NSScreen.screens.first?.frame.maxY else { return panel.orderOut(nil) }
+        guard !aside.active, let p, let top = NSScreen.screens.first?.frame.maxY else { return panel.orderOut(nil) }
         let r = NSRect(x: p.rect.minX, y: top - p.rect.maxY, width: p.rect.width, height: p.rect.height)
         if panel.frame != r { panel.setFrame(r, display: true); panel.contentView?.layer?.cornerRadius = min(8, r.height / 2) }
         if panel.level.rawValue != p.level { panel.level = .init(rawValue: p.level) }
@@ -80,6 +88,11 @@ import ApplicationServices
         guard var r = frame(e), let n = BackgroundFocus.windowNumber(e) else { return nil }
         r = r.insetBy(dx: -4, dy: -4)
         for c in clips { if let f = frame(c) { r = r.intersection(f) } }
+        // Minimized, or drawn elsewhere than the app believes, as in Stage Manager's strip.
+        if let c = clips.last, FieldTarget.value(c, kAXRoleAttribute) as? String == kAXWindowRole {
+            if FieldTarget.value(c, kAXMinimizedAttribute) as? Bool == true { return nil }
+            if let f = frame(c), let b = window(n)?[kCGWindowBounds as String] as? [String: CGFloat], abs((b["Width"] ?? f.width) - f.width) > 40 { return nil }
+        }
         guard !r.isNull, r.width > 20, r.height > 10, let w = window(n), w[kCGWindowIsOnscreen as String] as? Bool == true else { return nil }
         return Place(rect: r.integral, window: n, level: w[kCGWindowLayer as String] as? Int ?? 0)
     }
