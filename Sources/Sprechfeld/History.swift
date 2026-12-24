@@ -10,7 +10,7 @@ import SwiftUI
     private static let disk = DispatchQueue(label: "sprechfeld.history")
     private let file: URL = {
         if let p = ProcessInfo.processInfo.environment["SPRECHFELD_HISTORY"] { return URL(fileURLWithPath: p) }
-        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Sprechfeld/History.json")
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Speechfield/History.json")
     }()
 
     private init() {

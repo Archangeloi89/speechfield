@@ -14,7 +14,7 @@ struct Voice: Codable, Identifiable, Equatable {
     @Published private(set) var known: [Voice] = []
     private let file: URL = {
         if let p = ProcessInfo.processInfo.environment["SPRECHFELD_PROFILES"] { return URL(fileURLWithPath: p) }
-        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Sprechfeld/Voices.json")
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Speechfield/Voices.json")
     }()
     var me: Voice? { known.first(where: \.isMe) }
 
@@ -102,7 +102,7 @@ struct VoicesView: View {
             } else {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(voices.me == nil ? "Teach Sprechfeld your voice" : "Your voice is saved").fontWeight(.semibold)
+                        Text(voices.me == nil ? "Teach Speechfield your voice" : "Your voice is saved").fontWeight(.semibold)
                         Text(enrollment.problem ?? "Takes 15 seconds. Needed for “Only my voice”.").font(.callout).foregroundStyle(enrollment.problem == nil ? Color.secondary : .orange)
                     }
                     Spacer()

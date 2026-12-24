@@ -3,7 +3,7 @@ import AVFoundation
 import FluidAudio
 
 // Test mode: plays a recording into the real pipeline at real speed.
-//   Sprechfeld --simulate file.wav [--pid N]
+//   Speechfield --simulate file.wav [--pid N]
 if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
     setvbuf(stdout, nil, _IOLBF, 0)
     let args = CommandLine.arguments
@@ -56,7 +56,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
     RunLoop.main.run()
 }
 
-// Test mode: Sprechfeld --learn-from <transcript> <corrected field text> [...more pairs]
+// Test mode: Speechfield --learn-from <transcript> <corrected field text> [...more pairs]
 if let i = CommandLine.arguments.firstIndex(of: "--learn-from") {
     let a = Array(CommandLine.arguments[(i + 1)...])
     Learner.shared.log = { print("  " + $0) }
@@ -69,7 +69,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--learn-from") {
     exit(0)
 }
 
-// Test mode: Sprechfeld --file <recordings or folders> [--name "Speaker 1=Anna"]
+// Test mode: Speechfield --file <recordings or folders> [--name "Speaker 1=Anna"]
 if let i = CommandLine.arguments.firstIndex(of: "--file") {
     let t = Date(), rest = Array(CommandLine.arguments[(i + 1)...]), n = rest.firstIndex(of: "--name") ?? rest.count
     let r = await Recordings.shared.run(rest[..<n].map { URL(fileURLWithPath: $0) }, clean: true)
@@ -82,7 +82,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--file") {
     for u in r.written { print("--- \(u.lastPathComponent)\n" + ((try? String(contentsOf: u, encoding: .utf8)) ?? "")) }
     FullModel.shared.shutDown(); exit(0)
 }
-// Build step: Sprechfeld --icon <iconset folder>
+// Build step: Speechfield --icon <iconset folder>
 if let i = CommandLine.arguments.firstIndex(of: "--icon") {
     for (n, s) in [(16, 1), (16, 2), (32, 1), (32, 2), (128, 1), (128, 2), (256, 1), (256, 2), (512, 1), (512, 2)] {
         let name = "icon_\(n)x\(n)\(s == 2 ? "@2x" : "").png"
@@ -91,7 +91,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--icon") {
     }
     exit(0)
 }
-// Design check: Sprechfeld --render <folder>
+// Design check: Speechfield --render <folder>
 if let i = CommandLine.arguments.firstIndex(of: "--render") { try renderViews(to: URL(fileURLWithPath: CommandLine.arguments[i + 1])); exit(0) }
 
 // Build step: downloads the speaker models into <folder>.
@@ -105,7 +105,7 @@ if CommandLine.arguments.contains("--keys") {
     let u = Shortcut(.init(media: false, code: 8, modifiers: 256, device: "Ulanzi Dial")), p = Shortcut(.init(media: true, code: 16, modifiers: 0, device: "Ulanzi Dial"))
     print(u.name, u.isReserved, "|", p.name, p.isReserved, "|", try JSONDecoder().decode(Shortcut.self, from: JSONEncoder().encode(p)) == p); exit(0)
 }
-// Test mode: posts a media key with and without us listening for it.  Sprechfeld --swallow <media key code>
+// Test mode: posts a media key with and without us listening for it.  Speechfield --swallow <media key code>
 if let i = CommandLine.arguments.firstIndex(of: "--swallow"), let code = Int(CommandLine.arguments[i + 1]) {
     var hits = 0
     RemoteKeys.shared.onPress = { hits += 1 }
@@ -158,12 +158,12 @@ if CommandLine.arguments.contains("--mic") {
     exit(0)
 }
 
-// Test mode: Sprechfeld --learn-me recording.wav
+// Test mode: Speechfield --learn-me recording.wav
 if let i = CommandLine.arguments.firstIndex(of: "--learn-me") {
     let a = try await FileTranscriber.audio(URL(fileURLWithPath: CommandLine.arguments[i + 1])), n = a.count / 48000
     Voices.shared.learnMe(VoicePrint.mean(try await VoicePrint.shared.prints(a, (0..<n).map { Double($0) * 3..<Double($0) * 3 + 3 }))); exit(0)
 }
-// Calibration: Sprechfeld --voices <folder with one sub-folder of recordings per speaker>
+// Calibration: Speechfield --voices <folder with one sub-folder of recordings per speaker>
 if let i = CommandLine.arguments.firstIndex(of: "--voices") {
     let root = URL(fileURLWithPath: CommandLine.arguments[i + 1]), fm = FileManager.default
     var people: [String: [Float]] = [:]

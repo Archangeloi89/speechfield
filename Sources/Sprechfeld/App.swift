@@ -11,7 +11,7 @@ import SwiftUI
     func applicationDidFinishLaunching(_ n: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = Mark.menuBar()
-        item.button?.toolTip = "Sprechfeld"
+        item.button?.toolTip = "Speechfield"
         item.button?.target = self; item.button?.action = #selector(clicked)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         popover.behavior = .transient
@@ -75,7 +75,7 @@ import SwiftUI
         add("Voices…", "person.wave.2") { c.showVoices() }
         add("Vocabulary…", "character.book.closed") { c.showVocabulary() }
         menu.addItem(.separator())
-        add("Quit Sprechfeld") { NSApp.terminate(nil) }
+        add("Quit Speechfield") { NSApp.terminate(nil) }
         item.menu = menu; item.button?.performClick(nil); item.menu = nil
     }
 }

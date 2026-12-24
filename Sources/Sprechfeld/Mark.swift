@@ -18,7 +18,7 @@ enum Mark {
     }
     static func menuBar() -> NSImage {
         let i = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { draw(in: $0, color: .black); return true }
-        i.isTemplate = true; i.accessibilityDescription = "Sprechfeld"; return i
+        i.isTemplate = true; i.accessibilityDescription = "Speechfield"; return i
     }
     static func appIcon(_ side: CGFloat) -> NSBitmapImageRep {
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(side), pixelsHigh: Int(side), bitsPerSample: 8,

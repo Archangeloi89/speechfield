@@ -33,7 +33,7 @@ final class Microphone {
               let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false),
               let single = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: format.sampleRate, channels: 1, interleaved: false),
               let converter = AVAudioConverter(from: single, to: mono)
-        else { throw NSError(domain: "Sprechfeld", code: 1, userInfo: [NSLocalizedDescriptionKey: "No microphone found."]) }
+        else { throw NSError(domain: "Speechfield", code: 1, userInfo: [NSLocalizedDescriptionKey: "No microphone found."]) }
         input.installTap(onBus: 0, bufferSize: 2048, format: format) { pcm, _ in
             // Voice processing can deliver several channels; the first one is the cleaned voice.
             guard let pcm = Self.firstChannel(pcm, single) else { return }

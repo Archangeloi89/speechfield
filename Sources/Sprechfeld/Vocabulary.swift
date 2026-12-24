@@ -27,10 +27,10 @@ struct Term: Equatable, Identifiable {
 
     private nonisolated static var cloud: URL? {
         let d = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
-        return FileManager.default.fileExists(atPath: d.path) ? d.appendingPathComponent("Sprechfeld/Vocabulary.txt") : nil
+        return FileManager.default.fileExists(atPath: d.path) ? d.appendingPathComponent("Speechfield/Vocabulary.txt") : nil
     }
     private nonisolated static let local = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Sprechfeld/Vocabulary.txt")
+        .appendingPathComponent("Speechfield/Vocabulary.txt")
     private nonisolated static var file: URL {
         if let p = ProcessInfo.processInfo.environment["SPRECHFELD_VOCABULARY"] { return URL(fileURLWithPath: p) }
         return cloud ?? local
@@ -77,7 +77,7 @@ struct Term: Equatable, Identifiable {
         return list
     }
     private nonisolated static func write(_ list: [Term]) -> Bool {
-        let text = "# Sprechfeld vocabulary. One term per line: correct spelling = heard as, heard as\n# ~ learned by itself   ! removed, never learned again\n" + list.map(\.line).joined(separator: "\n") + "\n"
+        let text = "# Speechfield vocabulary. One term per line: correct spelling = heard as, heard as\n# ~ learned by itself   ! removed, never learned again\n" + list.map(\.line).joined(separator: "\n") + "\n"
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         var ok = false, e: NSError?
         NSFileCoordinator().coordinate(writingItemAt: file, options: .forReplacing, error: &e) { u in
@@ -275,7 +275,7 @@ struct VocabularyView: View {
             if v.terms.isEmpty {
                 VStack(spacing: 6) {
                     Text("This fills up by itself").fontWeight(.semibold)
-                    Text("Correct a name after dictating it, and Sprechfeld remembers it.").foregroundStyle(.secondary)
+                    Text("Correct a name after dictating it, and Speechfield remembers it.").foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(v.terms.reversed()) { t in

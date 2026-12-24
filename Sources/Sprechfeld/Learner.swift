@@ -19,7 +19,7 @@ import ApplicationServices
     private var evidence = Evidence()
     private static var file: URL {
         if let p = ProcessInfo.processInfo.environment["SPRECHFELD_LEARNING"] { return URL(fileURLWithPath: p) }
-        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Sprechfeld/Learning.json")
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Speechfield/Learning.json")
     }
     private init() {
         if let d = try? Data(contentsOf: Self.file), let e = try? JSONDecoder().decode(Evidence.self, from: d) { evidence = e }

@@ -87,11 +87,11 @@ import SwiftUI
         if let session { microphone.stop(); session.stopListening(); dictating = false; return }
         Learner.shared.stop()
         refresh()
-        if needsAccessibility { overlay.notice("Allow Sprechfeld under Accessibility first", seconds: 8); return openPermission("Accessibility") }
-        if needsMicrophone { overlay.notice("Allow Sprechfeld to use the microphone first", seconds: 8); return openPermission("Microphone") }
+        if needsAccessibility { overlay.notice("Allow Speechfield under Accessibility first", seconds: 8); return openPermission("Accessibility") }
+        if needsMicrophone { overlay.notice("Allow Speechfield to use the microphone first", seconds: 8); return openPermission("Microphone") }
         var target: FieldTarget?
         switch FieldTarget.current() {
-        case .password: return overlay.notice("Sprechfeld does not write into password fields")
+        case .password: return overlay.notice("Speechfield does not write into password fields")
         case .field(let f): target = f
         case .none: break
         }

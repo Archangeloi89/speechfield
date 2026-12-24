@@ -95,7 +95,7 @@ struct PanelView: View {
                     }
                     Toggle("Open at login", isOn: $c.openAtLogin)
                     Divider()
-                    Button("Quit Sprechfeld") { NSApp.terminate(nil) }
+                    Button("Quit Speechfield") { NSApp.terminate(nil) }
                 } label: { Image(systemName: "gearshape") }
                     .menuIndicator(.hidden).fixedSize().accessibilityLabel("More")
             }.buttonStyle(.borderless).menuStyle(.borderlessButton)
