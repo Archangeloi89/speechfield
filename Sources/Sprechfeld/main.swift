@@ -241,9 +241,30 @@ if let i = CommandLine.arguments.firstIndex(of: "--fetch-models") {
     let names = CommandLine.arguments.count > i + 1 ? [CommandLine.arguments[i + 1]] : Models.list.map(\.name)
     for n in names {
         let t = Date()
-        do { try await Models.fetch(Models.part(n)) { print("  " + $0) }; print(String(format: "FETCHED %@ in %.0f s", n, Date().timeIntervalSince(t))) }
+        do { try await Models.fetch(Models.part(n)) { print("  \($0)%") }; print(String(format: "FETCHED %@ in %.0f s", n, Date().timeIntervalSince(t))) }
         catch { print("FAILED \(n): \(error.localizedDescription)"); exit(1) }
     }
+    exit(0)
+}
+// Test mode: the optional GPU model, from a fresh start.  SPRECHFELD_MODELS=<folder> Speechfield --test-full
+if CommandLine.arguments.contains("--test-full") {
+    let d = UserDefaults.standard, m = Models.shared
+    for k in ["useFull", "wantsFull"] { d.removeObject(forKey: k) }
+    func files() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: Models.root.path)) ?? []).sorted() }
+    func wait(_ what: String, _ max: Double = 400, _ ok: () -> Bool) async { let t = Date(); while !ok(), Date().timeIntervalSince(t) < max { try? await Task.sleep(for: .milliseconds(50)) }; print(ok() ? "ok  " : "FAIL", what, "|", m.percent["full"] ?? -1, "%", files()) }
+    if CommandLine.arguments.contains("--installed") { let c = Controller(); print(c.useFull ? "ok   an installed GPU model stays the choice" : "FAIL installed GPU model ignored"); exit(0) }
+    let c = Controller()
+    print(!c.useFull ? "ok  " : "FAIL", "a fresh start uses the Neural Engine; an update would fetch:", Models.needed(Models.list).map(\.name))
+    c.useFull = true
+    await wait("choosing GPU starts the download") { (m.percent["full"] ?? 0) >= 3 }
+    print(Models.needed(Models.list).map(\.name).contains("full") ? "ok  " : "FAIL", "an update now includes the GPU model")
+    c.removeFull(); await wait("cancelled, nothing left behind", 10) { !m.isLoadingFull && !files().contains { $0.hasPrefix("full") } && !c.useFull }
+    c.downloadFull(); async let second = m.getFull()
+    await wait("two requests, one download") { m.hasFull }
+    print(await second && !c.useFull ? "ok  " : "FAIL", "the second request got the same model; the choice is unchanged")
+    c.useFull = true; try? await Task.sleep(for: .seconds(4)); print(FullModel.shared.isAvailable ? "ok  " : "FAIL", "loaded on the GPU")
+    if !CommandLine.arguments.contains("--keep") { c.removeFull(); await wait("removed", 20) { !m.hasFull && !files().contains { $0.hasPrefix("full") } && !FullModel.shared.isAvailable } }
+    FullModel.shared.shutDown(); for k in ["useFull", "wantsFull"] { d.removeObject(forKey: k) }
     exit(0)
 }
 // Test mode: which releases are offered.  Speechfield --test-release <file with GitHub's answer> <current build>

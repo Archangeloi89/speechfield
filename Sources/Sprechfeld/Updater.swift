@@ -158,7 +158,7 @@ import SwiftUI
             await say("Verifying the update…")
             try verify(fresh, needsNotarization: needsNotarization)
             // New speech models come first, so that dictation works right after the update.
-            for p in Models.read(fresh.appendingPathComponent("Contents/Resources")) ?? [] where !p.isInstalled { try await Models.fetch(p, say) }
+            for p in Models.needed(Models.read(fresh.appendingPathComponent("Contents/Resources")) ?? []) { try await Models.fetch(p) { say(Models.text(p, $0)) } }
             return (fresh, work, build)
         } catch { try? fm.removeItem(at: work); throw error }
     }

@@ -52,7 +52,7 @@ final class DictationSession: @unchecked Sendable {
                 case .none: break
                 }
             }
-            self.state.searching = false
+            if self.target != nil || self.discards || self.cancelled { self.state.searching = false }
             self.pump()
         }
         Task {
@@ -105,6 +105,8 @@ final class DictationSession: @unchecked Sendable {
     private func pump() {
         if finished() { return }
         if target == nil, !discards, case .field(let f) = FieldTarget.current(pid: Date().timeIntervalSince(startTime) < 3 ? startApp : nil) { target = f; state.target = f.appName; remember(f) }
+        // Some apps need a few seconds to reveal their field. Until then the pill only says that it listens.
+        if state.searching, target != nil || Date().timeIntervalSince(startTime) > 5 { state.searching = false }
         deliver()
         if wasSent() { return finishSent() }
         writer.asyncAfter(deadline: .now() + .milliseconds(150)) { self.pump() }

@@ -23,7 +23,7 @@ Speech is recognized on your Mac. There is no account, no subscription and no cl
 
 - **Stays in its field.** The text goes where you started, not to whichever window is in front. A thin frame shows the field.
 - **Starts at once.** The microphone is ready before you press the key, so the first word is not lost.
-- **Two models.** The GPU for the best accuracy, the Neural Engine for speed and low power.
+- **Two models.** The Neural Engine for speed and low power, and an optional one on the GPU for the best accuracy.
 - **14 languages**, detected as you speak. German and English can even share a sentence.
 - **Learns your words.** Correct a name once, and it is spelled that way from then on.
 - **Only allowed speakers.** Save your voice, and other people in the room are left out.
@@ -67,15 +67,19 @@ German and English are tested in daily use. The other languages come with the mo
 
 | Used for | Model | Download |
 | :-- | :-- | --: |
-| GPU, best accuracy, and recordings | [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0), 4-bit | 1.4 GB |
-| Neural Engine, faster, low power | [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | 454 MB |
+| Neural Engine: fast, low power | [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | 454 MB |
 | Telling voices apart | [Community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) by pyannote | 21 MB |
+| GPU: best accuracy, and recordings (optional) | [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0), 4-bit | 1.4 GB |
 
-The app itself is small. On first launch it downloads the models from Hugging Face and checks every file. You can dictate as soon as the first one has arrived. Newer models come with app updates, once they have been tested with Speechfield.
+The app itself is small. On first launch it downloads the first two models from Hugging Face and checks every file.
+
+The GPU model is worth its size if you mix languages: in [Cohere's own tests](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) of speech mixed with English it makes about half as many mistakes. Click **GPU** to download it, and keep dictating meanwhile. To remove it again, right-click the button.
+
+Newer models come with app updates, once they have been tested with Speechfield.
 
 ## Install
 
-You need a Mac with Apple silicon, macOS 14 or later and about 2.5 GB of free space.
+You need a Mac with Apple silicon, macOS 14 or later and about 1 GB of free space, or 2.5 GB with the GPU model.
 
 1. Download the **.dmg** from the [latest release](https://github.com/Archangeloi89/speechfield/releases/latest), open it and drag Speechfield onto Applications.
 2. Open it and allow **Microphone** and **Accessibility**. macOS needs the second one to let an app write into other apps.

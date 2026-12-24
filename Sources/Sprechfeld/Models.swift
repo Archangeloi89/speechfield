@@ -19,8 +19,16 @@ import Foundation
     }
     struct Failure: LocalizedError { var errorDescription: String?; init(_ s: String) { errorDescription = s } }
 
-    /// What is being downloaded, or why it is not going on.
-    @Published private(set) var status: String?
+    /// What is being downloaded, or why it is not going on, per model.
+    @Published private var states: [String: String] = [:]
+    @Published private(set) var percent: [String: Int] = [:]
+    var status: String? { Self.list.lazy.compactMap { self.states[$0.name] }.first }
+    @Published private(set) var hasFull = Models.isInstalled("full")
+    /// The GPU model is optional; this is true from the moment someone asks for it.
+    private(set) var wantsFull = UserDefaults.standard.bool(forKey: "wantsFull") { didSet { UserDefaults.standard.set(wantsFull, forKey: "wantsFull") } }
+    private var fullTask: Task<Void, Never>?
+    var isLoadingFull: Bool { fullTask != nil }
+    static let fullSize = part("full").size.formatted(.byteCount(style: .file))
 
     nonisolated static let root = ProcessInfo.processInfo.environment["SPRECHFELD_MODELS"].map { URL(fileURLWithPath: $0) }
         ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Speechfield/Models")
@@ -38,23 +46,53 @@ import Foundation
         let part = Self.part(name)
         var pause = 5.0
         while !part.isInstalled {
-            do { try await Self.fetch(part) { s in Models.shared.status = s }; pause = 5 }
+            // The GPU button shows its own progress.
+            do { try await Self.fetch(part) { p in self.percent[name] = p; self.states[name] = name == "full" ? nil : Self.text(part, p) } }
             catch {
-                status = (error as? Failure)?.errorDescription ?? "Waiting for the internet to download the speech model"
+                if Task.isCancelled { break }
+                states[name] = (error as? Failure)?.errorDescription ?? "Waiting for the internet to download the speech model"
                 Updater.log("models: \(error.localizedDescription)")
                 try? await Task.sleep(for: .seconds(pause)); pause = min(pause * 2, 60)
             }
         }
-        status = nil
+        states[name] = nil; percent[name] = nil
+    }
+
+    /// Downloads the GPU model if it is missing. Everyone who asks waits for the same download. False: it was cancelled.
+    @discardableResult func getFull() async -> Bool {
+        wantsFull = true
+        if !hasFull {
+            let t = fullTask ?? Task { await get("full") }
+            fullTask = t; percent["full"] = percent["full"] ?? 0
+            await t.value
+            if fullTask == t { fullTask = nil; percent["full"] = nil }
+            hasFull = Self.isInstalled("full")
+        }
+        return hasFull
+    }
+    /// Cancels the download or removes the installed model. The caller has released it.
+    func removeFull() async {
+        wantsFull = false
+        if let t = fullTask { t.cancel(); await t.value; fullTask = nil }
+        let f = Self.folder("full")
+        for u in [f, f.appendingPathExtension("download")] { try? FileManager.default.removeItem(at: u) }
+        states["full"] = nil; percent["full"] = nil; hasFull = Self.isInstalled("full")
+    }
+    nonisolated static func text(_ part: Part, _ percent: Int) -> String {
+        "Downloading the \(part.name == "full" ? "GPU model" : part.name == "voices" ? "speaker model" : "speech model"): \(percent)% of \(part.size.formatted(.byteCount(style: .file)))"
+    }
+    /// What an update has to bring along: the GPU model only where it is in use.
+    nonisolated static func needed(_ parts: [Part]) -> [Part] {
+        parts.filter { !$0.isInstalled && ($0.name != "full" || isInstalled("full") || UserDefaults.standard.bool(forKey: "wantsFull")) }
     }
 
     /// Removes models that this build no longer uses.
     func clearUp() {
-        let used = Set(Self.list.map(\.folder.lastPathComponent)), fm = FileManager.default
+        let used = Set(Self.list.map(\.folder.lastPathComponent).flatMap { [$0, $0 + ".download"] }), fm = FileManager.default
         for f in (try? fm.contentsOfDirectory(at: Self.root, includingPropertiesForKeys: nil)) ?? [] where !used.contains(f.lastPathComponent) { try? fm.removeItem(at: f) }
     }
 
-    nonisolated static func fetch(_ part: Part, _ say: @escaping @MainActor (String) -> Void) async throws {
+    nonisolated static func fetch(_ part: Part, _ say: @escaping @MainActor (Int) -> Void) async throws {
         let fm = FileManager.default, work = part.folder.appendingPathExtension("download")
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
         var skip = URLResourceValues(); skip.isExcludedFromBackup = true
@@ -68,7 +106,7 @@ import Foundation
         guard free > part.size - done + 500_000_000 else {
             throw Failure("The speech model needs \((part.size - done + 500_000_000).formatted(.byteCount(style: .file))) of free disk space")
         }
-        let what = part.name == "full" ? "GPU model" : part.name == "voices" ? "speaker model" : "speech model", total = part.size
+        let total = part.size
         for f in part.files where !fm.fileExists(atPath: place(f).path) {
             let file = partial(f), before = done - size(file)
             try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -76,7 +114,7 @@ import Foundation
                 let path = "\(part.repo)/resolve/\(part.revision)/\(f.from)".addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!
                 try await Transfer(to: file, limit: f.size) { n in
                     let p = Int(Double(before + n) / Double(total) * 100)
-                    Task { @MainActor in say("Downloading the \(what): \(p)% of \(total.formatted(.byteCount(style: .file)))") }
+                    Task { @MainActor in say(p) }
                 }.run(URL(string: "\(source)/\(path)")!)
             }
             guard size(file) == f.size, try Updater.sha256(file) == f.sha256 else {
@@ -106,7 +144,8 @@ private final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Senda
         defer { session.finishTasksAndInvalidate(); try? h.close() }
         var r = URLRequest(url: url)
         if count > 0 { r.setValue("bytes=\(count)-", forHTTPHeaderField: "Range") }
-        try await withCheckedThrowingContinuation { result = $0; session.dataTask(with: r).resume() }
+        let task = session.dataTask(with: r)
+        try await withTaskCancellationHandler { try await withCheckedThrowingContinuation { result = $0; task.resume() } } onCancel: { task.cancel() }
     }
 
     func urlSession(_ s: URLSession, dataTask: URLSessionDataTask, didReceive r: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {

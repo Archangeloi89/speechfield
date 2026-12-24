@@ -65,7 +65,7 @@ import SwiftUI
         add("Copy last dictation", "doc.on.doc", enabled: !c.lastTranscript.isEmpty) { c.copyLast() }
         add("Transcribe recordings…", "waveform", enabled: Recordings.shared.progress == nil) { c.chooseFile() }
         menu.addItem(.separator())
-        add("GPU, best accuracy", on: c.useFull) { c.useFull = true }
+        add(Models.shared.hasFull ? "GPU, best accuracy" : Models.shared.percent["full"].map { "GPU, downloading \($0)%" } ?? "GPU, best accuracy (\(Models.fullSize) download)", on: c.useFull) { c.useFull = true }
         add("Neural Engine, faster, low power", on: !c.useFull) { c.useFull = false }
         menu.addItem(.separator())
         let m = sub("Microphone", "mic")

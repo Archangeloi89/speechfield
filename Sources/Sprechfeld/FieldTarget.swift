@@ -39,13 +39,22 @@ final class FieldTarget {
     /// Asking again too early starts the browser over, and the field would never appear.
     private static func wake(_ pid: pid_t) {
         lock.lock(); defer { lock.unlock() }
-        if let t = asked[pid], Date().timeIntervalSince(t) < 6 { return }
-        asked[pid] = Date()
+        let (last, times) = asked[pid] ?? (.distantPast, 0)
+        // A large page on a busy Mac can need longer, so every further request waits twice as long.
+        guard Date().timeIntervalSince(last) > 6 * pow(2, Double(min(times, 4)) - 1) else { return }
+        asked[pid] = (Date(), times + 1)
         AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
     }
 
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var asked: [pid_t: Date] = [:]
+    nonisolated(unsafe) private static var asked: [pid_t: (Date, Int)] = [:]
+
+    /// Electron apps, such as Claude, are asked as soon as they come to the front, so that their field is known before the first dictation.
+    static func prepare(_ app: NSRunningApplication) {
+        guard let b = app.bundleURL, FileManager.default.fileExists(atPath: b.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path) else { return }
+        let pid = app.processIdentifier
+        DispatchQueue.global(qos: .utility).async { if case .none = current(pid: pid) {} }
+    }
 
     enum Finding { case field(FieldTarget), password, none }
 

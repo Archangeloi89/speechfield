@@ -12,6 +12,7 @@ import SwiftUI
     @Published private(set) var refused: [Shortcut] = []
     @Published private(set) var needsAccessibility = !AXIsProcessTrusted()
     @Published private(set) var needsMicrophone = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
+    /// The GPU model. Choosing it downloads it if needed; the Neural Engine does the work until it is there.
     @Published var useFull: Bool { didSet { prefs.set(useFull, forKey: "useFull"); if useFull { warmUp() } else { FullModel.shared.unloadIfIdle(for: 0) } } }
     @Published var onlyAllowed: Bool { didSet { prefs.set(onlyAllowed, forKey: "onlyMe"); if onlyAllowed { Task { try? await VoicePrint.shared.load() } } } }
     @Published var cancelsPlayback: Bool { didSet { prefs.set(cancelsPlayback, forKey: "cancelsPlayback"); readyMicrophone() } }
@@ -38,7 +39,9 @@ import SwiftUI
     private lazy var overlay = Overlay { [weak self] in self?.overlayButton() }
 
     init() {
-        useFull = prefs.object(forKey: "useFull") as? Bool ?? true
+        // New installations begin with the Neural Engine. Where the GPU model is already in use, it stays.
+        let full = prefs.object(forKey: "useFull") as? Bool ?? Models.isInstalled("full")
+        useFull = full; prefs.set(full, forKey: "useFull")
         onlyAllowed = prefs.bool(forKey: "onlyMe")
         cancelsPlayback = prefs.object(forKey: "cancelsPlayback") as? Bool ?? true
         clean = prefs.object(forKey: "clean") as? Bool ?? true
@@ -64,6 +67,10 @@ import SwiftUI
         Updater.shared.isBusy = { [weak self] in self?.session != nil || Recordings.shared.progress != nil || Enrollment.isRecording }
         Updater.shared.notify = { [weak self] s in if self?.session == nil { self?.overlay.notice(s) } }
         Updater.shared.start()
+        if let a = NSWorkspace.shared.frontmostApplication { FieldTarget.prepare(a) }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { n in
+            if AXIsProcessTrusted(), let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication { FieldTarget.prepare(a) }
+        }
         Task {
             _ = await Microphone.requestAccess(); refresh()
             // The small model comes first: dictation works as soon as it is here.
@@ -75,9 +82,9 @@ import SwiftUI
             if first, session == nil { preparing = false; overlay.notice("Ready. Press \(shortcut.name) in any text field.", seconds: 8) }
             await Models.shared.get("voices")
             if onlyAllowed { try? await VoicePrint.shared.load() }
-            if !FullModel.isInstalled { preparing = false; await Models.shared.get("full") }
-            if useFull { try? await FullModel.shared.load() }
+            if useFull, Models.shared.hasFull { try? await FullModel.shared.load() }
             preparing = false
+            if useFull || Models.shared.wantsFull, !Models.shared.hasFull { downloadFull() }
             Models.shared.clearUp()
         }
     }
@@ -91,7 +98,28 @@ import SwiftUI
         setUpMicrophone(); microphone.keepReady()
     }
 
-    private func warmUp() { Task { try? await FullModel.shared.load() } }
+    private func warmUp() { if Models.shared.hasFull { Task { try? await FullModel.shared.load() } } else { downloadFull() } }
+
+    func downloadFull() {
+        guard !Models.shared.isLoadingFull else { return }
+        Task {
+            guard await Models.shared.getFull() else { return }
+            if useFull { try? await FullModel.shared.load() }
+            if session == nil { overlay.notice("The GPU model is ready") }
+        }
+    }
+    /// False while the model is at work.
+    var canRemoveFull: Bool { !dictating && session == nil && recordings.progress == nil }
+    private let recordings = Recordings.shared
+    /// Also cancels its download.
+    func removeFull() {
+        guard canRemoveFull else { return }
+        useFull = false
+        Task {
+            await Task.detached { FullModel.shared.shutDown() }.value
+            await Models.shared.removeFull()
+        }
+    }
 
     func refresh() {
         microphones = InputDevice.all
@@ -195,7 +223,17 @@ import SwiftUI
 
     func transcribe(_ urls: [URL]) {
         guard Recordings.shared.progress == nil, !urls.isEmpty else { return overlay.notice("Another recording is still being transcribed") }
+        if !Models.shared.hasFull, !Models.shared.isLoadingFull {
+            let a = NSAlert()
+            a.messageText = "Download the GPU model?"
+            a.informativeText = "Recordings are transcribed with the larger model, which also gives every word its time. It needs \(Models.fullSize) of space. The transcription starts when it has arrived."
+            a.addButton(withTitle: "Download"); a.addButton(withTitle: "Cancel")
+            Self.comeForward()
+            guard a.runModal() == .alertFirstButtonReturn else { return }
+        }
         Task {
+            guard await Models.shared.getFull() else { return }
+            guard Recordings.shared.progress == nil else { return overlay.notice("Another recording is still being transcribed") }
             let r = await Recordings.shared.run(urls, clean: clean)
             if !r.written.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(r.written) }
             if !Recordings.shared.unknown.isEmpty, Set(Recordings.shared.unknown.map(\.label)).count > 1 || !Voices.shared.known.isEmpty { showVoices() }

@@ -30,7 +30,9 @@ struct PanelView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    engine("GPU", "Best accuracy", "cpu.fill", full: true)
+                    engine("GPU", gpuDetail, "cpu.fill", full: true)
+                        .help("Best accuracy, with about half as many mistakes when languages mix. Right-click to remove the model.")
+                        .contextMenu { gpuMenu }
                     engine("Neural Engine", "Faster, low power", "leaf.fill", full: false)
                 }
                 if let s = models.status ?? (c.preparing ? "Preparing the speech model" : nil) {
@@ -106,6 +108,7 @@ struct PanelView: View {
                         ForEach(c.extras, id: \.name) { s in Menu(s.name) { Button("Remove") { c.remove(s) } } }
                         Button("Add shortcut…") { close(); after { c.recordShortcut() } }
                     }
+                    Section("GPU model") { gpuMenu }
                     Toggle("Open at login", isOn: $c.openAtLogin)
                     Section("Speechfield \(Updater.version), build \(Updater.build)") {
                         if let r = updater.available { Button("Install update (build \(r.build))") { close(); updater.install() }.disabled(updater.isWorking || updater.waiting) }
@@ -119,6 +122,16 @@ struct PanelView: View {
             }.buttonStyle(.borderless).menuStyle(.borderlessButton)
         }
         .padding(16).frame(width: 320)
+    }
+
+    private var gpuDetail: String {
+        if let p = models.percent["full"] { return "Downloading \(p)%" }
+        return models.hasFull ? "Best accuracy" : "\(Models.fullSize) download"
+    }
+    @ViewBuilder private var gpuMenu: some View {
+        if models.percent["full"] != nil { Button("Cancel download") { c.removeFull() }.disabled(!c.canRemoveFull) }
+        else if models.hasFull { Button("Remove model (\(Models.fullSize))") { c.removeFull() }.disabled(!c.canRemoveFull) }
+        else { Button("Download model (\(Models.fullSize))") { c.downloadFull() } }
     }
 
     private func after(_ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: f) }
