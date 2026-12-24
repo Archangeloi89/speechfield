@@ -1,0 +1,74 @@
+import Foundation
+
+/// Turns a series of growing, sometimes revised transcripts into append-only text.
+/// A word is released once two passes agree on it and more words follow. Punctuation
+/// after the newest word waits for the next word, because the model ends every
+/// unfinished phrase with a full stop.
+struct WordCommitter {
+    private var committed: [String] = []      // normalised words of this window
+    private var previous: [String] = []
+    private var pendingPunctuation = ""
+    private var anythingWritten = false
+    private static let closing = CharacterSet(charactersIn: ".,;:!?…)]}\"”“»«’")
+    private static let guardWords = 2
+
+    private(set) var tentative = ""
+
+    static func words(_ s: String) -> [String] { s.split(whereSeparator: \.isWhitespace).map(String.init) }
+    static func norm(_ w: String) -> String {
+        let n = w.lowercased().filter { $0.isLetter || $0.isNumber }
+        return n.isEmpty ? w : n
+    }
+    private static func split(_ w: String) -> (core: String, tail: String) {
+        var core = Substring(w)
+        while let c = core.unicodeScalars.last, closing.contains(c) { core = Substring(core.unicodeScalars.dropLast()) }
+        return core.isEmpty ? (w, "") : (String(core), String(w.dropFirst(core.count)))
+    }
+
+    /// Index in `h` just after the part that corresponds to the committed words.
+    private func resumeIndex(_ h: [String]) -> Int {
+        let n = committed.count, m = h.count
+        if n == 0 { return 0 }
+        if m >= n, Array(h[0..<n]) == committed { return n }
+        var row = Array(0...m)
+        for i in 1...n {
+            var diagonal = row[0]; row[0] = i
+            if m > 0 {
+                for j in 1...m {
+                    let old = row[j]
+                    row[j] = min(diagonal + (committed[i - 1] == h[j - 1] ? 0 : 1), old + 1, row[j - 1] + 1)
+                    diagonal = old
+                }
+            }
+        }
+        return (0...m).min { (row[$0], abs($0 - n)) < (row[$1], abs($1 - n)) }!
+    }
+
+    /// `settled`: the speaker paused, so every word may be released.
+    /// `closing`: the audio window ends here, so final punctuation is released too.
+    mutating func update(_ text: String, settled: Bool, closing: Bool) -> String {
+        let raw = Self.words(text), h = raw.map(Self.norm)
+        let from = resumeIndex(h)
+        var end = from
+        if settled || closing { end = h.count } else {
+            while end < h.count - Self.guardWords, end < previous.count, h[end] == previous[end] { end += 1 }
+        }
+        previous = h
+        var out = ""
+        // The latest pass knows best how the last released word is punctuated.
+        if from > 0, from <= raw.count, !committed.isEmpty { pendingPunctuation = Self.split(raw[from - 1]).tail }
+        for i in from..<max(from, end) {
+            let part = Self.split(raw[i])
+            out += pendingPunctuation + (anythingWritten ? " " : "") + part.core
+            pendingPunctuation = part.tail
+            anythingWritten = true
+            committed.append(h[i])
+        }
+        tentative = raw[max(from, end)...].joined(separator: " ")
+        if closing {
+            out += pendingPunctuation
+            pendingPunctuation = ""; committed = []; previous = []; tentative = ""
+        }
+        return out
+    }
+}

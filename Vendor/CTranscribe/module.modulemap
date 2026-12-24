@@ -1,0 +1,16 @@
+module CTranscribe {
+    header "diarize.h"
+    header "extensions.h"
+    header "langid.h"
+    header "moonshine_streaming.h"
+    header "nemotron3_diar.h"
+    header "parakeet.h"
+    header "sortformer.h"
+    header "transcribe.h"
+    header "turn.h"
+    header "vad.h"
+    header "voxtral_realtime.h"
+    header "whisper.h"
+    link "transcribe"
+    export *
+}

@@ -1,0 +1,78 @@
+import AppKit
+import Combine
+import SwiftUI
+
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+    let controller = Controller()
+    private var item: NSStatusItem!
+    private let popover = NSPopover()
+    private var watch: AnyCancellable?
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = Mark.menuBar()
+        item.button?.toolTip = "Sprechfeld"
+        item.button?.target = self; item.button?.action = #selector(clicked)
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(rootView: PanelView(c: controller) { [weak self] in self?.popover.performClose(nil) })
+        (popover.contentViewController as? NSHostingController<PanelView>)?.sizingOptions = .preferredContentSize
+        watch = controller.$dictating.sink { [weak self] on in self?.item.button?.contentTintColor = on ? .systemRed : nil }
+        controller.start()
+    }
+
+    func applicationWillTerminate(_ n: Notification) { History.shared.flush(); FullModel.shared.shutDown() }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for u in urls { if u.isFileURL { controller.transcribe(u) } else if u.host == "toggle" { controller.toggle() } }
+    }
+
+    @objc private func clicked() {
+        controller.refresh()
+        let e = NSApp.currentEvent
+        if e?.type == .rightMouseUp || e?.modifierFlags.contains(.control) == true { return showMenu() }
+        guard let b = item.button else { return }
+        if popover.isShown { popover.performClose(nil) } else {
+            popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
+            popover.contentViewController?.view.window?.makeKey()
+        }
+    }
+
+    // MARK: Quick menu (right-click)
+
+    private final class Action: NSObject {
+        let run: () -> Void
+        init(_ f: @escaping () -> Void) { run = f }
+        @objc func fire() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: run) }
+    }
+
+    private func showMenu() {
+        popover.performClose(nil)
+        let c = controller, menu = NSMenu()
+        func add(_ title: String, _ icon: String? = nil, on: Bool = false, enabled: Bool = true, to m: NSMenu? = nil, _ f: @escaping () -> Void) {
+            let a = Action(f), i = NSMenuItem(title: title, action: enabled ? #selector(Action.fire) : nil, keyEquivalent: "")
+            i.target = a; i.representedObject = a; i.state = on ? .on : .off
+            if let icon { i.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil) }
+            (m ?? menu).addItem(i)
+        }
+        func sub(_ title: String, _ icon: String) -> NSMenu {
+            let i = NSMenuItem(title: title, action: nil, keyEquivalent: ""), m = NSMenu()
+            i.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil); i.submenu = m; menu.addItem(i); return m
+        }
+        add(c.dictating ? "Stop dictation" : "Start dictation", c.dictating ? "stop.fill" : "mic.fill") { c.toggle() }
+        add("Copy last dictation", "doc.on.doc", enabled: !c.lastTranscript.isEmpty) { c.copyLast() }
+        add("Transcribe a recording…", "waveform", enabled: c.fileName == nil) { c.chooseFile() }
+        menu.addItem(.separator())
+        add("GPU, best accuracy", on: c.useFull) { c.useFull = true }
+        add("Neural Engine, low power", on: !c.useFull) { c.useFull = false }
+        menu.addItem(.separator())
+        let m = sub("Microphone", "mic")
+        add("System default", on: c.microphoneName == "System default", to: m) { c.microphoneUID = "" }
+        for d in c.microphones { add(d.name, on: d.uid == c.microphoneUID, to: m) { c.microphoneUID = d.uid } }
+        add("History…", "clock") { c.showHistory() }
+        add("Vocabulary…", "character.book.closed") { c.showVocabulary() }
+        menu.addItem(.separator())
+        add("Quit Sprechfeld") { NSApp.terminate(nil) }
+        item.menu = menu; item.button?.performClick(nil); item.menu = nil
+    }
+}

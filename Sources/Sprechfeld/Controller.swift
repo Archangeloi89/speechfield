@@ -1,0 +1,170 @@
+import AppKit
+import AVFoundation
+import ServiceManagement
+import SwiftUI
+
+/// Everything the interface shows and does.
+@MainActor final class Controller: ObservableObject {
+    @Published private(set) var dictating = false
+    @Published private(set) var preparing = true
+    @Published private(set) var fileName: String?
+    var lastTranscript: String { History.shared.entries.first?.text ?? "" }
+    @Published private(set) var microphones: [InputDevice] = []
+    @Published private(set) var refused: [Shortcut] = []
+    @Published private(set) var needsAccessibility = !AXIsProcessTrusted()
+    @Published private(set) var needsMicrophone = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
+    @Published var useFull: Bool { didSet { prefs.set(useFull, forKey: "useFull"); if useFull { warmUp() } } }
+    @Published var clean: Bool { didSet { prefs.set(clean, forKey: "clean") } }
+    @Published var microphoneUID: String { didSet { prefs.set(microphoneUID, forKey: "microphone") } }
+    @Published private(set) var extra: Shortcut?
+    @Published var openAtLogin = SMAppService.mainApp.status == .enabled {
+        didSet {
+            guard openAtLogin != (SMAppService.mainApp.status == .enabled) else { return }
+            do { if openAtLogin { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
+            catch { overlay.notice(error.localizedDescription) }
+        }
+    }
+
+    private let prefs = UserDefaults.standard
+    private let transcriber = LiveTranscriber()
+    private let microphone = Microphone()
+    private var session: DictationSession?
+    private var levelTimer: Timer?
+    private lazy var overlay = Overlay { [weak self] in self?.overlayButton() }
+
+    init() {
+        useFull = prefs.object(forKey: "useFull") as? Bool ?? true
+        clean = prefs.object(forKey: "clean") as? Bool ?? true
+        microphoneUID = prefs.string(forKey: "microphone") ?? ""
+        extra = prefs.data(forKey: "extraShortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) }
+    }
+
+    func start() {
+        HotKeys.shared.onPress = { [weak self] in self?.toggle() }
+        registerShortcuts(); refresh()
+        AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { if self?.session == nil { FullModel.shared.unloadIfIdle(for: 600) } }
+        }
+        Task {
+            _ = await Microphone.requestAccess(); refresh()
+            do { try await transcriber.load() }
+            catch { overlay.notice("The speech model could not be loaded: \(error.localizedDescription)", seconds: 10) }
+            if useFull { try? await FullModel.shared.load() }
+            preparing = false
+        }
+    }
+
+    private func warmUp() { Task { try? await FullModel.shared.load() } }
+
+    func refresh() {
+        microphones = InputDevice.all
+        Vocabulary.shared.reload()
+        needsAccessibility = !AXIsProcessTrusted()
+        needsMicrophone = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
+    }
+
+    var microphoneName: String { microphones.first { $0.uid == microphoneUID }?.name ?? "System default" }
+
+    func openPermission(_ pane: String) {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)")!)
+    }
+
+    // MARK: Dictation
+
+    func toggle() {
+        if let session { microphone.stop(); session.stopListening(); dictating = false; return }
+        refresh()
+        if needsAccessibility { overlay.notice("Allow Sprechfeld under Accessibility first", seconds: 8); return openPermission("Accessibility") }
+        if needsMicrophone { overlay.notice("Allow Sprechfeld to use the microphone first", seconds: 8); return openPermission("Microphone") }
+        var target: FieldTarget?
+        switch FieldTarget.current() {
+        case .password: return overlay.notice("Sprechfeld does not write into password fields")
+        case .field(let f): target = f
+        case .none: break
+        }
+        let s = DictationSession(target: target)
+        microphone.deviceUID = microphoneUID.isEmpty ? nil : microphoneUID
+        do { try microphone.start(into: s.audio) } catch { return overlay.notice(error.localizedDescription) }
+        session = s; dictating = true
+        overlay.show(); overlay.model.state = .init(target: target?.appName)
+        s.onState = { [weak self, weak s] state in
+            MainActor.assumeIsolated { if let self, self.session === s { self.overlay.model.state = state } }
+        }
+        s.onEnd = { [weak self, weak s] text, error in
+            MainActor.assumeIsolated {
+                guard let self, self.session === s else { return }
+                self.microphone.stop(); self.levelTimer?.invalidate(); self.session = nil; self.dictating = false
+                if let error { self.overlay.notice("Dictation stopped: \(error.localizedDescription)", seconds: 8) } else { self.overlay.close() }
+            }
+        }
+        levelTimer = .scheduledTimer(withTimeInterval: 0.07, repeats: true) { [weak self, weak s] _ in
+            MainActor.assumeIsolated { self?.overlay.model.push(s?.audio.level ?? 0) }
+        }
+        s.run(transcriber, clean: clean, useFull: useFull)
+    }
+
+    private func overlayButton() {
+        guard let session else { return overlay.close() }
+        if dictating { toggle() } else { session.abandon() }
+    }
+
+    func copyLast() { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(lastTranscript, forType: .string) }
+
+    private var windows: [String: NSWindow] = [:]
+    func showHistory() { show("History", HistoryView()) }
+    func showVocabulary() { Vocabulary.shared.reload(); show("Vocabulary", VocabularyView()) }
+    private func show<V: View>(_ title: String, _ view: V) {
+        let w = windows[title] ?? {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: view))
+            w.title = title; w.styleMask = [.titled, .closable, .resizable]; w.isReleasedWhenClosed = false
+            w.setContentSize(NSSize(width: 480, height: 420)); w.center(); windows[title] = w
+            return w
+        }()
+        NSApp.activate(); w.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: Recordings
+
+    func chooseFile() {
+        let p = NSOpenPanel(); p.allowedContentTypes = [.audio]; p.message = "Choose a recording to transcribe"
+        NSApp.activate()
+        if p.runModal() == .OK, let u = p.url { transcribe(u) }
+    }
+
+    func transcribe(_ file: URL) {
+        guard fileName == nil else { return overlay.notice("Another recording is still being transcribed") }
+        fileName = file.lastPathComponent
+        let clean = clean
+        Task {
+            defer { fileName = nil }
+            do { NSWorkspace.shared.activateFileViewerSelecting([try await FileTranscriber.transcribe(file, clean: clean)]) }
+            catch { if session == nil { overlay.notice(error.localizedDescription, seconds: 8) } else { NSSound.beep() } }
+        }
+    }
+
+    // MARK: Shortcuts
+
+    private func registerShortcuts() { refused = HotKeys.shared.register([.optionSpace] + (extra.map { [$0] } ?? [])) }
+
+    func recordShortcut() {
+        let a = NSAlert()
+        a.messageText = "Press the second shortcut"
+        a.informativeText = "Press a function key, or a key together with ⌃, ⌥ or ⌘. You can also press the button on your Ulanzi."
+        a.addButton(withTitle: "Cancel"); if extra != nil { a.addButton(withTitle: "Remove") }
+        _ = HotKeys.shared.register([])
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard let s = Shortcut(event: e) else { if e.keyCode == 53 { return e }; NSSound.beep(); return nil }
+            MainActor.assumeIsolated { self?.setExtra(s == .optionSpace ? nil : s) }
+            NSApp.stopModal(withCode: .OK); return nil
+        }
+        NSApp.activate()
+        if a.runModal() == .alertSecondButtonReturn { setExtra(nil) }
+        a.window.orderOut(nil)
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        registerShortcuts()
+    }
+    private func setExtra(_ s: Shortcut?) {
+        extra = s; prefs.set(s.flatMap { try? JSONEncoder().encode($0) }, forKey: "extraShortcut")
+    }
+}

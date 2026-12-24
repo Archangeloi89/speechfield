@@ -1,0 +1,67 @@
+import Foundation
+import TranscribeCpp
+
+/// Cohere Transcribe 2.0 (2B, 4-bit) on the GPU. The weights stay memory-mapped, so macOS
+/// can take the memory back at any time and reloading is quick.
+final class FullModel: @unchecked Sendable {
+    static let shared = FullModel()
+    private let queue = DispatchQueue(label: "sprechfeld.full", qos: .userInitiated)
+    private let lock = NSLock()
+    private var session: Session?            // queue
+    private var _ready = false, _reserved = false
+    private var lastUse = Date()
+    /// Loaded and not occupied by a recording.
+    var isAvailable: Bool { lock.withLock { _ready && !_reserved } }
+    var isReservedForFile: Bool { lock.withLock { _reserved } }
+
+    static var file: URL {
+        if let p = ProcessInfo.processInfo.environment["SPRECHFELD_FULL"] { return URL(fileURLWithPath: p) }
+        return Bundle.main.resourceURL!.appendingPathComponent("cohere-transcribe-2.0-Q4_K_M.gguf")
+    }
+
+    private func loaded() throws -> Session {
+        if let session { return session }
+        Transcribe.disableLogging()
+        let s = try Model(path: Self.file.path, options: ModelOptions(backend: .metal)).session()
+        // The first pass prepares the GPU; do it before any speech needs it.
+        _ = try s.run([Float](repeating: 0, count: 16000), options: RunOptions(timestamps: .none))
+        session = s
+        lock.withLock { _ready = true }
+        return s
+    }
+
+    private func perform<T>(_ body: @escaping (Session) throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { c in
+            queue.async {
+                c.resume(with: Result { try body(self.loaded()) })
+                self.lock.withLock { self.lastUse = Date() }
+            }
+        }
+    }
+
+    func load() async throws { try await perform { _ in } }
+
+    func transcribe(_ audio: [Float], language: String?, clean: Bool) async throws -> String {
+        try await perform {
+            try $0.run(audio, options: RunOptions(timestamps: .none, transcriptStyle: clean ? .clean : .verbatim, language: language)).text
+        }
+    }
+
+    /// Live dictation uses Nano while a recording has the full model.
+    func transcribeFile(_ audio: [Float], language: String?, clean: Bool) async throws -> String {
+        lock.withLock { _reserved = true }
+        defer { lock.withLock { _reserved = false } }
+        return try await transcribe(audio, language: language, clean: clean)
+    }
+
+    /// The GPU runtime aborts at exit unless its model is released first.
+    func shutDown() { queue.sync { self.session = nil; self.lock.withLock { self._ready = false } } }
+
+    func unloadIfIdle(for seconds: TimeInterval) {
+        queue.async {
+            guard self.lock.withLock({ Date().timeIntervalSince(self.lastUse) > seconds && !self._reserved }) else { return }
+            self.lock.withLock { self._ready = false }
+            self.session = nil
+        }
+    }
+}

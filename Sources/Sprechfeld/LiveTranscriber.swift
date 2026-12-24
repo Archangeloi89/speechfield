@@ -1,0 +1,126 @@
+import Foundation
+import FluidAudio
+
+/// Re-reads the current stretch of speech as it grows, with the full model on the GPU.
+/// Nano on the Neural Engine steps in while the full model loads, is busy or fails.
+actor LiveTranscriber {
+    private var models: CoherePipeline.LoadedModels?
+    private var loading: Task<CoherePipeline.LoadedModels, Error>?
+    private let pipeline = CoherePipeline()
+    private(set) var fullPasses = 0, nanoPasses = 0
+
+    static var modelDirectory: URL {
+        if let p = ProcessInfo.processInfo.environment["SPRECHFELD_NANO"] { return URL(fileURLWithPath: p) }
+        return Bundle.main.resourceURL!.appendingPathComponent("nano")
+    }
+
+    @discardableResult
+    func load() async throws -> CoherePipeline.LoadedModels {
+        if let models { return models }
+        if loading == nil {
+            let d = Self.modelDirectory
+            loading = Task {
+                try await CoherePipeline.loadModels(
+                    encoderDir: d, decoderDir: d, vocabDir: d, model: .transcribe2Nano,
+                    computeUnits: .cpuAndNeuralEngine, wordTimestamps: false)
+            }
+        }
+        do { models = try await loading!.value } catch { loading = nil; throw error }
+        return models!
+    }
+
+    struct Update { let commit: String; let tentative: String }
+
+    /// Runs until `source` is finished and drained.
+    func run(source: AudioBuffer16k, clean: Bool, useFull: Bool,
+             onUpdate: @escaping @Sendable (Update) -> Void) async throws {
+        if useFull { Task { try? await FullModel.shared.load() } }
+        func read(_ audio: [Float]) async throws -> String {
+            let text = try await recognise(audio)
+            return await MainActor.run { Vocabulary.shared.correct(text) }
+        }
+        func recognise(_ audio: [Float]) async throws -> String {
+            // Whichever model is ready first; a loaded full model gets a one second head start.
+            var waited = 0
+            while useFull, !FullModel.shared.isAvailable, !FullModel.shared.isReservedForFile, waited < 1000 || self.models == nil {
+                if waited == 0, self.models == nil { Task { try? await self.load() } }
+                if waited > 60_000 { break }
+                try await Task.sleep(for: .milliseconds(50)); waited += 50
+            }
+            if useFull, FullModel.shared.isAvailable,
+               let t = try? await FullModel.shared.transcribe(audio, language: nil, clean: clean) {
+                fullPasses += 1; return t
+            }
+            nanoPasses += 1
+            return try await pipeline.transcribe(
+                audio: audio, models: try await load(), language: nil,
+                transcriptMode: clean ? .clean : .verbatim).text
+        }
+        fullPasses = 0; nanoPasses = 0
+        let rate = 16000, step = rate * 2 / 5
+        var committer = WordCommitter()
+        var window: [Float] = []
+        var seen = 0                      // samples in the window at the last pass
+        var lastWords: [String] = []
+        var unchanged = 0                 // samples since the words last changed
+        while true {
+            let (fresh, finished) = source.take()
+            window += fresh
+            if !finished && window.count - seen < step {
+                try await Task.sleep(for: .milliseconds(40)); continue
+            }
+            // Never drop audio: a backlog (such as during model loading) is split into windows.
+            var rest: [Float] = []
+            let cap = rate * 33
+            if window.count > cap {
+                let cut = Self.quietest(window, from: rate * 24, to: cap)
+                rest = Array(window[cut...]); window = Array(window[..<cut])
+            }
+            let forced = !rest.isEmpty
+            let last = finished && !forced
+            let text = window.count < rate / 5 || lastWords.isEmpty && Self.isDigitalSilence(window) ? "" : try await read(window)
+            let words = WordCommitter.words(text).map(WordCommitter.norm)
+            unchanged = words == lastWords ? unchanged + window.count - seen : 0
+            lastWords = words; seen = window.count
+            let settled = unchanged >= rate * 4 / 5
+            let long = window.count > rate * 20 && settled || window.count > rate * 26 && unchanged >= step
+            let closing = last || forced || (long && !words.isEmpty)
+            let commit = committer.update(text, settled: settled, closing: closing)
+            onUpdate(Update(commit: commit, tentative: committer.tentative))
+            if last { return }
+            if closing {
+                window = rest; seen = 0; unchanged = 0; lastWords = []
+            } else if words.isEmpty, window.count > rate * 3 {
+                window = Array(window.suffix(rate)); seen = window.count
+            }
+        }
+    }
+
+    /// Only true silence skips the model; anything a microphone could have picked up is read.
+    private static func isDigitalSilence(_ x: [Float]) -> Bool { !x.contains { abs($0) > 0.0008 } }
+
+    private static func quietest(_ x: [Float], from: Int, to: Int) -> Int {
+        let n = 1600
+        var best = to, energy = Float.infinity
+        for s in stride(from: from, to: to - n, by: n / 2) {
+            let e = x[s..<(s + n)].reduce(0) { $0 + $1 * $1 }
+            if e < energy { energy = e; best = s + n / 2 }
+        }
+        return best
+    }
+}
+
+/// Thread-safe hand-over from the audio thread to the transcriber.
+final class AudioBuffer16k: @unchecked Sendable {
+    private let lock = NSLock()
+    private var samples: [Float] = []
+    private var done = false
+    private var _level: Float = 0
+    var level: Float { lock.withLock { _level } }
+    func append(_ s: [Float]) {
+        let rms = s.isEmpty ? 0 : (s.reduce(0) { $0 + $1 * $1 } / Float(s.count)).squareRoot()
+        lock.withLock { samples += s; _level = rms }
+    }
+    func finish() { lock.withLock { done = true } }
+    func take() -> ([Float], Bool) { lock.withLock { defer { samples = [] }; return (samples, done) } }
+}

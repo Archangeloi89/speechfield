@@ -1,0 +1,18 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let vendor = Context.packageDirectory + "/Vendor"
+let package = Package(
+    name: "Sprechfeld", platforms: [.macOS(.v14)],
+    dependencies: [.package(url: "https://github.com/FluidInference/FluidAudio", exact: "0.18.8")],
+    targets: [
+        .systemLibrary(name: "CTranscribe", path: "Vendor/CTranscribe"),
+        // Swift wrapper from transcribe.cpp 0.6.0; Vendor/lib is built by scripts/build-runtime.sh.
+        .target(name: "TranscribeCpp", dependencies: ["CTranscribe"], path: "Vendor/TranscribeCpp",
+                linkerSettings: [.unsafeFlags(["-L", vendor + "/lib"])]),
+        .executableTarget(
+            name: "Sprechfeld",
+            dependencies: ["TranscribeCpp", .product(name: "FluidAudio", package: "FluidAudio")],
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks",
+                                           "-Xlinker", "-rpath", "-Xlinker", vendor + "/lib"])])
+    ], swiftLanguageModes: [.v5])

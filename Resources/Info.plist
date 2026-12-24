@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.jirirose.sprechfeld</string>
+<key>CFBundleName</key><string>Sprechfeld</string>
+<key>CFBundleDisplayName</key><string>Sprechfeld</string>
+<key>CFBundleExecutable</key><string>Sprechfeld</string>
+<key>CFBundleIconFile</key><string>Sprechfeld</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>LSUIElement</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Sprechfeld turns your speech into text on this Mac. Audio is never sent anywhere.</string>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>Sprechfeld</string><key>CFBundleURLSchemes</key><array><string>sprechfeld</string></array></dict></array>
+</dict></plist>
