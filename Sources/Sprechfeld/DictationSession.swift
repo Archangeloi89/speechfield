@@ -64,6 +64,20 @@ final class DictationSession: @unchecked Sendable {
     }
     private var failure: Error?
 
+    /// Carries the dictation over to another field, with everything said so far. The old field keeps its text.
+    /// False when this is the field already in use.
+    func move(to f: FieldTarget) -> Bool {
+        writer.sync {
+            guard let old = target, !cancelled, !CFEqual(old.element, f.element) else { return false }
+            // Web pages sometimes rebuild their field, so the same words in the same app mean the same field.
+            if old.pid == f.pid, !written.isEmpty, f.text?.contains(written.trimmingCharacters(in: .whitespacesAndNewlines)) == true { return false }
+            target = f; state.target = f.appName
+            outbox = transcript; started = false; written = ""; lastSeen = ""; goneFor = 0; returned = nil
+            remember(f); log?("moved to \(f.appName)")
+            return true
+        }
+    }
+
     func stopListening() { audio.finish(); writer.async { self.state.listening = false; self.publish() } }
     /// Gives up on undelivered text; the caller can still copy the transcript.
     func abandon() { audio.finish(); writer.async { self.cancelled = true } }
@@ -76,7 +90,48 @@ final class DictationSession: @unchecked Sendable {
         if finished() { return }
         if target == nil, !discards, case .field(let f) = FieldTarget.current(pid: Date().timeIntervalSince(startTime) < 3 ? startApp : nil) { target = f; state.target = f.appName; remember(f) }
         deliver()
+        if wasSent() { return finishSent() }
         writer.asyncAfter(deadline: .now() + .milliseconds(150)) { self.pump() }
+    }
+
+    private var returned: Date?
+    /// The user pressed Return. It only counts in our own field.
+    func returnPressed() {
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        writer.async { if let t = self.target, self.started, front == t.pid { self.returned = Date() } }
+    }
+    private var written = "", lastSeen = "", ticks = 0, goneFor = 0      // writer queue
+
+    /// The message was sent or the field emptied, so there is nothing left to dictate into.
+    /// True once the dictated words have disappeared from the field, in two looks in a row.
+    private func wasSent() -> Bool {
+        ticks += 1
+        guard started, let target else { return false }
+        // Return, and then the cursor left the field: sent, even where the page keeps showing the question.
+        if let r = returned {
+            if !target.isFocusedInItsApp { return true }
+            if Date().timeIntervalSince(r) > 2 { returned = nil }
+        }
+        guard ticks % 2 == 0 else { return false }
+        guard target.stillExists else { goneFor += 1; return goneFor >= 4 }
+        guard let now = target.text, now.count < 50_000 else { return false }
+        let mine = Set(Learner.words(written).suffix(40)), left = mine.intersection(Learner.words(now))
+        if left.count * 4 >= mine.count, !now.isEmpty { lastSeen = now; goneFor = 0; return false }
+        // Only after the words were really seen there; some fields never show their text.
+        guard !lastSeen.isEmpty else { return false }
+        goneFor += 1
+        return goneFor >= 2
+    }
+
+    /// Words still on their way belong to the sent message. They stay in the history, not in the empty field.
+    private func finishSent() {
+        cancelled = true; audio.finish(); log?("sent, dictation ended")
+        let t = transcript, seen = lastSeen, b = before
+        DispatchQueue.main.async {
+            Vocabulary.shared.see("")
+            if Learner.shared.enabled, !seen.isEmpty { Learner.shared.learn(transcript: t, before: b, after: seen) }
+            self.onEnd?(t, nil)
+        }
     }
 
     private func deliver() {
@@ -85,7 +140,7 @@ final class DictationSession: @unchecked Sendable {
             var text = outbox
             if !started, target.needsLeadingSpace { text = " " + text }
             if target.insert(text) {
-                started = true; outbox = ""
+                started = true; written += outbox; outbox = ""
                 log?("inserted via \(target.lastMethod)")
             }
         }

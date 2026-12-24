@@ -38,6 +38,11 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
     if target == nil { session.discardOutput() }
     session.run(LiveTranscriber(), clean: true, useFull: !args.contains("--nano"),
                 me: myVoice)
+    if let m = args.firstIndex(of: "--move"), let pid = pid_t(args[m + 1]) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + 7) {
+            if case .field(let f) = FieldTarget.current(pid: pid) { print("move: \(session.move(to: f)), again: \(session.move(to: f))") } else { print("move: no field") }
+        }
+    }
     Thread.detachNewThread {
         for s in stride(from: 0, to: samples.count, by: 800) {
             session.audio.append(Array(samples[s..<min(s + 800, samples.count)])); usleep(50_000)
@@ -89,6 +94,23 @@ if let i = CommandLine.arguments.firstIndex(of: "--render") { try renderViews(to
 // Build step: downloads the speaker models into <folder>.
 if let i = CommandLine.arguments.firstIndex(of: "--fetch-voices") {
     _ = try await OfflineDiarizerModels.load(from: URL(fileURLWithPath: CommandLine.arguments[i + 1])); exit(0)
+}
+// Design check: shows the indicator for three seconds.
+if CommandLine.arguments.contains("--pill") {
+    let app = NSApplication.shared; app.setActivationPolicy(.accessory)
+    let o = Overlay {}; o.show(); o.model.state = .init(target: "Brave Browser")
+    RunLoop.main.run(until: Date().addingTimeInterval(1)); print("start", o.panel.frame)
+    // A drag by (-300, -200) that starts on the text, then a fresh indicator that should reopen there.
+    func send(_ t: NSEvent.EventType, _ screen: NSPoint) {
+        let p = o.panel.convertPoint(fromScreen: screen)
+        o.panel.sendEvent(NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: 0, windowNumber: o.panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+    }
+    let m = NSPoint(x: o.panel.frame.midX, y: o.panel.frame.midY)
+    send(.leftMouseDown, m); send(.leftMouseDragged, NSPoint(x: m.x - 150, y: m.y - 90)); send(.leftMouseDragged, NSPoint(x: m.x - 300, y: m.y - 200)); send(.leftMouseUp, NSPoint(x: m.x - 300, y: m.y - 200))
+    print("dragged", o.panel.frame); o.close()
+    let again = Overlay {}; again.show(); again.model.state = .init(target: "Notes"); RunLoop.main.run(until: Date().addingTimeInterval(1))
+    print("reopened", again.panel.frame, UserDefaults.standard.string(forKey: "pillTopCenter") ?? "not saved")
+    UserDefaults.standard.removeObject(forKey: "pillTopCenter"); exit(0)
 }
 // Test mode: opens the microphone for one second and reports only how much arrived.
 if CommandLine.arguments.contains("--mic") {

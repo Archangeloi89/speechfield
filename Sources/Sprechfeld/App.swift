@@ -26,7 +26,7 @@ import SwiftUI
     func application(_ application: NSApplication, open urls: [URL]) {
         let files = urls.filter(\.isFileURL)
         if !files.isEmpty { controller.transcribe(files) }
-        for u in urls { if u.host == "toggle" { controller.toggle() } }
+        for u in urls { if u.host == "toggle" { controller.press() } }
     }
 
     @objc private func clicked() {

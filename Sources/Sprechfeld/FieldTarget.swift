@@ -32,10 +32,17 @@ final class FieldTarget {
     }
 
     /// Browsers build the list of their text fields only once an assistive app asks for it,
-    /// and need a moment to do so. Callers look again shortly after.
+    /// and need two or three seconds to do so. Callers look again shortly after.
+    /// Asking again too early starts the browser over, and the field would never appear.
     private static func wake(_ pid: pid_t) {
+        lock.lock(); defer { lock.unlock() }
+        if let t = asked[pid], Date().timeIntervalSince(t) < 6 { return }
+        asked[pid] = Date()
         AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
     }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var asked: [pid_t: Date] = [:]
 
     enum Finding { case field(FieldTarget), password, none }
 
@@ -59,7 +66,7 @@ final class FieldTarget {
         return r != .invalidUIElement && NSRunningApplication(processIdentifier: pid)?.isTerminated == false
     }
 
-    private var isFocusedInItsApp: Bool { Self.focused(in: pid).map { CFEqual($0, element) } ?? false }
+    var isFocusedInItsApp: Bool { Self.focused(in: pid).map { CFEqual($0, element) } ?? false }
     private var isFrontmost: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
     var text: String? { Self.value(element, kAXValueAttribute) as? String }
 

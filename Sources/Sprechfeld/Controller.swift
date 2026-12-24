@@ -43,8 +43,13 @@ import SwiftUI
     }
 
     func start() {
-        HotKeys.shared.onPress = { [weak self] in self?.toggle() }
+        HotKeys.shared.onPress = { [weak self] in self?.press() }
         registerShortcuts(); refresh()
+        // Only Return matters here, to notice that a message was sent. No other key is looked at.
+        NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard e.keyCode == 36 || e.keyCode == 76, e.modifierFlags.isDisjoint(with: [.shift, .option]) else { return }
+            MainActor.assumeIsolated { self?.session?.returnPressed() }
+        }
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { if self?.session == nil { FullModel.shared.unloadIfIdle(for: 600) } }
@@ -75,6 +80,12 @@ import SwiftUI
     }
 
     // MARK: Dictation
+
+    /// The shortcut. Pressed again in another text field, the dictation moves there; anywhere else it ends.
+    func press() {
+        if let session, case .field(let f) = FieldTarget.current(), session.move(to: f) { return }
+        toggle()
+    }
 
     func toggle() {
         if let session { microphone.stop(); session.stopListening(); dictating = false; return }
@@ -117,6 +128,9 @@ import SwiftUI
 
     func copyLast() { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(lastTranscript, forType: .string) }
 
+    /// The polite activate() is refused while another app is in front, which leaves our windows behind it.
+    static func comeForward() { NSApp.activate(ignoringOtherApps: true) }
+
     private var windows: [String: NSWindow] = [:]
     func showVoices() { show("Voices", VoicesView(c: self)) }
     func showHistory() { show("History", HistoryView()) }
@@ -125,10 +139,16 @@ import SwiftUI
         let w = windows[title] ?? {
             let w = NSWindow(contentViewController: NSHostingController(rootView: view))
             w.title = title; w.styleMask = [.titled, .closable, .resizable]; w.isReleasedWhenClosed = false
+            w.collectionBehavior = .moveToActiveSpace
             w.setContentSize(NSSize(width: 480, height: 420)); w.center(); windows[title] = w
+            NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: w, queue: .main) { [weak w] _ in
+                MainActor.assumeIsolated { w?.level = .normal }
+            }
             return w
         }()
-        NSApp.activate(); w.makeKeyAndOrderFront(nil)
+        // macOS may keep the app in the background, so the window itself goes on top until the user has been in it and leaves.
+        w.level = .floating
+        Self.comeForward(); w.makeKeyAndOrderFront(nil); w.orderFrontRegardless()
     }
 
     // MARK: Recordings
@@ -137,7 +157,7 @@ import SwiftUI
         let p = NSOpenPanel(); p.allowedContentTypes = [.audio, .mpeg4Movie, .folder]
         p.canChooseDirectories = true; p.allowsMultipleSelection = true; p.message = "Choose recordings or a folder of recordings"
         p.prompt = "Transcribe"
-        NSApp.activate()
+        Self.comeForward()
         if p.runModal() == .OK { transcribe(p.urls) }
     }
 
@@ -168,7 +188,7 @@ import SwiftUI
             MainActor.assumeIsolated { self?.setExtra(s == .optionSpace ? nil : s) }
             NSApp.stopModal(withCode: .OK); return nil
         }
-        NSApp.activate()
+        Self.comeForward()
         if a.runModal() == .alertSecondButtonReturn { setExtra(nil) }
         a.window.orderOut(nil)
         if let monitor { NSEvent.removeMonitor(monitor) }

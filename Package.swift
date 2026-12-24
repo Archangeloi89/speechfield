@@ -2,6 +2,8 @@
 import PackageDescription
 
 let vendor = Context.packageDirectory + "/Vendor"
+// Fast rebuilds while working on the design: scripts/build-app.sh quick
+let quick = Context.environment["QUICK"] != nil
 let package = Package(
     name: "Sprechfeld", platforms: [.macOS(.v14)],
     dependencies: [.package(url: "https://github.com/FluidInference/FluidAudio", exact: "0.18.8")],
@@ -13,6 +15,7 @@ let package = Package(
         .executableTarget(
             name: "Sprechfeld",
             dependencies: ["TranscribeCpp", .product(name: "FluidAudio", package: "FluidAudio")],
+            swiftSettings: quick ? [.unsafeFlags(["-Onone", "-no-whole-module-optimization"])] : [],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks",
                                            "-Xlinker", "-rpath", "-Xlinker", vendor + "/lib"])])
     ], swiftLanguageModes: [.v5])
