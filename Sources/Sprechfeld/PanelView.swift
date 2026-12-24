@@ -29,7 +29,7 @@ struct PanelView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     engine("GPU", "Best accuracy", "cpu.fill", full: true)
-                    engine("Neural Engine", "Low power", "leaf.fill", full: false)
+                    engine("Neural Engine", "Faster, low power", "leaf.fill", full: false)
                 }
                 if c.preparing {
                     HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Preparing the speech model") }

@@ -20,6 +20,25 @@ struct InputDevice {
         }
     }
 
+    /// The microphone or the output chosen in the system settings.
+    static func standard(input: Bool) -> AudioDeviceID {
+        var a = address(input), id = AudioDeviceID(0), size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size, &id)
+        return id
+    }
+    static func onStandardChange(_ f: @escaping () -> Void) {
+        for input in [true, false] {
+            var a = address(input)
+            AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &a, .main) { _, _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: f)
+            }
+        }
+    }
+    private static func address(_ input: Bool) -> AudioObjectPropertyAddress {
+        .init(mSelector: input ? kAudioHardwarePropertyDefaultInputDevice : kAudioHardwarePropertyDefaultOutputDevice,
+              mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    }
+
     private static func string(_ id: AudioDeviceID, _ selector: AudioObjectPropertySelector) -> String? {
         var a = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var v: Unmanaged<CFString>?

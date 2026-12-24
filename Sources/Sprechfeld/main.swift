@@ -154,14 +154,46 @@ if CommandLine.arguments.contains("--pill") {
     print("reopened", again.panel.frame, UserDefaults.standard.string(forKey: "pillTopCenter") ?? "not saved")
     UserDefaults.standard.removeObject(forKey: "pillTopCenter"); exit(0)
 }
-// Test mode: opens the microphone for one second and reports only how much arrived.
-if CommandLine.arguments.contains("--mic") {
-    for cancel in [false, true] {
-        let m = Microphone(), b = AudioBuffer16k(); m.cancelsPlayback = cancel
-        do { try m.start(into: b); RunLoop.main.run(until: Date().addingTimeInterval(1.2)); m.stop(); print("cancel \(cancel): \(b.take().0.count) samples") }
-        catch { print("cancel \(cancel): \(error)") }
+// Test mode: both models on the same recordings, as tab-separated lines.  Speechfield --compare <file with one path per line>
+if let i = CommandLine.arguments.firstIndex(of: "--compare") {
+    setvbuf(stdout, nil, _IOLBF, 0)
+    let live = LiveTranscriber(), nano = CoherePipeline(), models = try await live.load()
+    try await FullModel.shared.load()
+    for (k, path) in try String(contentsOfFile: CommandLine.arguments[i + 1], encoding: .utf8).split(separator: "\n").map(String.init).enumerated() {
+        let a = try FileTranscriber.samples(URL(fileURLWithPath: path)), length = String(format: "%.2f", Double(a.count) / 16000)
+        for full in k % 2 == 0 ? [true, false] : [false, true] {
+            let t = Date()
+            let text = full ? try await FullModel.shared.transcribe(a, language: nil, clean: true)
+                : try await nano.transcribe(audio: a, models: models, language: nil, transcriptMode: .clean).text
+            print([full ? "gpu" : "nano", length, String(format: "%.3f", Date().timeIntervalSince(t)), path, text.replacingOccurrences(of: "\n", with: " ")].joined(separator: "\t"))
+        }
     }
+    FullModel.shared.shutDown(); exit(0)
+}
+// Test mode: how soon after a press sound arrives. Reports timings only.
+if CommandLine.arguments.contains("--mic") {
+    func wait(_ t: Double) { RunLoop.main.run(until: Date().addingTimeInterval(t)) }
+    func press(_ name: String, _ m: Microphone) {
+        let b = AudioBuffer16k(), t = Date(); var first: Double?, n = 0
+        do { try m.start(into: b) } catch { return print(name, error) }
+        let back = Date().timeIntervalSince(t)
+        while Date().timeIntervalSince(t) < 3 { wait(0.005); let c = b.take().0.count; if c > 0, first == nil { first = Date().timeIntervalSince(t) }; n += c }
+        m.stop(); print(String(format: "%@: call %.0f ms, first sound %.0f ms, %.2f s of 3 s recorded", name, back * 1000, (first ?? -1) * 1000, Double(n) / 16000))
+    }
+    let old = Microphone(); press("not prepared", old)
+    let m = Microphone(); m.keepReady(); press("pressed during set-up", m); wait(3)
+    press("prepared", m); wait(1); press("again", m); wait(0.1); press("again at once", m)
     exit(0)
+}
+// Test mode: frames the focused field of an app for some seconds.  Speechfield --outline <pid> [seconds]
+if let i = CommandLine.arguments.firstIndex(of: "--outline"), let pid = pid_t(CommandLine.arguments[i + 1]) {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    guard case .field(let f) = FieldTarget.current(pid: pid) else { print("no field"); exit(1) }
+    let o = FieldOutline(); o.follow(f)
+    for _ in 0..<(CommandLine.arguments.count > i + 2 ? Int(CommandLine.arguments[i + 2])! : 3) {
+        RunLoop.main.run(until: Date().addingTimeInterval(1)); print(o.panel.isVisible, o.panel.frame, "window", o.panel.windowNumber)
+    }
+    o.follow(nil); print("after", o.panel.isVisible); exit(0)
 }
 
 // Test mode: Speechfield --learn-me recording.wav

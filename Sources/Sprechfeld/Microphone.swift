@@ -1,7 +1,24 @@
+import AppKit
 import AVFoundation
+import CoreAudio
 
+/// Setting up the sound cancelling takes one to two seconds, so it is done ahead of time. The microphone itself
+/// stays off until `start`, which then only needs a few hundredths of a second. Main thread only.
 final class Microphone {
-    private var engine: AVAudioEngine?
+    /// Everything a prepared engine depends on.
+    private struct Setup: Equatable { var input: AudioDeviceID, chosen: Bool, output: AudioDeviceID, cancels: Bool }
+    private final class Sink: @unchecked Sendable {
+        private let lock = NSLock()
+        private var buffer: AudioBuffer16k?, arrived = false
+        var hasSound: Bool { lock.withLock { arrived } }
+        func open(_ b: AudioBuffer16k?) { lock.withLock { buffer = b; arrived = false } }
+        func append(_ s: [Float]) { lock.withLock { arrived = true; return buffer }?.append(s) }
+    }
+    private let sink = Sink()
+    private var engine: AVAudioEngine?                        // running
+    private var ready: (engine: AVAudioEngine, setup: Setup)? // set up, microphone off
+    private var preparing: Setup?
+    private var keepsReady = false
     private var observer: NSObjectProtocol?
     private var buffer: AudioBuffer16k?
     /// Chosen microphone; nil or an unplugged one means the system default.
@@ -11,20 +28,87 @@ final class Microphone {
 
     static func requestAccess() async -> Bool { await AVCaptureDevice.requestAccess(for: .audio) }
 
-    func start(into buffer: AudioBuffer16k) throws {
-        self.buffer = buffer
-        try open()
+    private var wanted: Setup {
+        let chosen = deviceUID.flatMap { uid in InputDevice.all.first { $0.uid == uid }?.id }
+        return Setup(input: chosen ?? InputDevice.standard(input: true), chosen: chosen != nil,
+                     output: InputDevice.standard(input: false), cancels: cancelsPlayback)
     }
 
-    private func open() throws {
-        guard let buffer else { return }
+    /// Keeps an engine set up from now on, also after the sound devices change or the Mac wakes up.
+    func keepReady() {
+        if !keepsReady {
+            keepsReady = true
+            InputDevice.onStandardChange { [weak self] in self?.prepare() }
+            NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.ready = nil; self?.prepare() }
+            }
+        }
+        prepare()
+    }
+
+    private func prepare() {
+        let setup = wanted
+        guard keepsReady, engine == nil, preparing != setup, ready?.setup != setup else { return }
+        ready = nil; preparing = setup
+        DispatchQueue.global(qos: .userInitiated).async { [sink] in
+            let e = try? Self.build(setup, sink)
+            DispatchQueue.main.async {
+                guard self.preparing == setup else { return }
+                self.preparing = nil
+                if let e { self.ready = (e, setup) }
+            }
+        }
+    }
+
+    func start(into buffer: AudioBuffer16k) throws {
+        self.buffer = buffer; sink.open(buffer)
+        var setup = wanted
+        if let r = ready, r.setup == setup, (try? r.engine.start()) != nil { run(r.engine); return check() }
+        ready = nil
+        // Pressed before the set-up was done: speech matters more than the sound cancelling.
+        if preparing != nil { setup.cancels = false }
+        try open(setup); check()
+    }
+
+    private func open(_ setup: Setup) throws {
+        let e = try Self.build(setup, sink)
+        try e.start(); run(e)
+        if keepsReady, setup.cancels == cancelsPlayback { ready = (e, setup) }
+    }
+
+    private func run(_ e: AVAudioEngine) {
+        engine = e
+        // A headset was plugged in or removed: carry on with the new default microphone.
+        observer = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: e, queue: .main) { [weak self] _ in self?.reopen() }
+    }
+
+    private func reopen(cancels: Bool? = nil) {
+        guard engine != nil else { return }
+        close(); ready = nil
+        var setup = wanted
+        if let cancels { setup.cancels = cancels }
+        try? open(setup)
+    }
+
+    /// A prepared engine that went stale delivers nothing; then a fresh one takes over.
+    private func check() {
+        let e = engine
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, let e, self.engine === e, !self.sink.hasSound else { return }
+            self.reopen(cancels: false)
+        }
+    }
+
+    private static func build(_ setup: Setup, _ sink: Sink) throws -> AVAudioEngine {
         let engine = AVAudioEngine()
         let input = engine.inputNode
-        if cancelsPlayback, (try? input.setVoiceProcessingEnabled(true)) != nil {
+        if setup.cancels, (try? input.setVoiceProcessingEnabled(true)) != nil {
             // Other apps keep playing at (almost) full volume.
             input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
         }
-        if let deviceUID, var id = InputDevice.all.first(where: { $0.uid == deviceUID })?.id, let unit = input.audioUnit {
+        if setup.chosen, let unit = input.audioUnit {
+            var id = setup.input
             AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
                                  &id, UInt32(MemoryLayout<AudioDeviceID>.size))
         }
@@ -45,17 +129,11 @@ final class Microphone {
                 given = true; status.pointee = .haveData; return pcm
             }
             if out.frameLength > 0 {
-                buffer.append(Array(UnsafeBufferPointer(start: out.floatChannelData![0], count: Int(out.frameLength))))
+                sink.append(Array(UnsafeBufferPointer(start: out.floatChannelData![0], count: Int(out.frameLength))))
             }
         }
         engine.prepare()
-        try engine.start()
-        self.engine = engine
-        // A headset was plugged in or removed: carry on with the new default microphone.
-        observer = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            self?.close(); try? self?.open()
-        }
+        return engine
     }
 
     private static func firstChannel(_ b: AVAudioPCMBuffer, _ f: AVAudioFormat) -> AVAudioPCMBuffer? {
@@ -69,9 +147,14 @@ final class Microphone {
     private func close() {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
-        engine?.inputNode.removeTap(onBus: 0)
-        engine?.stop(); engine = nil
+        engine?.stop()
+        if let engine, engine !== ready?.engine { engine.inputNode.removeTap(onBus: 0) }
+        engine = nil
     }
 
-    func stop() { close(); buffer?.finish(); buffer = nil }
+    func stop() {
+        guard buffer != nil else { return }
+        close(); sink.open(nil); buffer?.finish(); buffer = nil
+        ready?.engine.prepare(); prepare()
+    }
 }

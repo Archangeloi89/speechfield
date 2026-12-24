@@ -12,10 +12,10 @@ final class OverlayModel: ObservableObject {
 struct OverlayView: View {
     @ObservedObject var model: OverlayModel
     var stop: () -> Void
-    private var needsAttention: Bool { model.notice != nil || model.state.target == nil || model.state.waiting > 0 }
+    private var needsAttention: Bool { model.notice != nil || (model.state.target == nil && !model.state.searching) || model.state.waiting > 0 }
     private var title: String {
         if let n = model.notice { return n }
-        guard let t = model.state.target else { return "Click into a text field" }
+        guard let t = model.state.target else { return model.state.searching ? "Listening" : "Click into a text field" }
         return model.state.waiting > 0 ? "Click back into \(t) to insert the text" : t
     }
     var body: some View {

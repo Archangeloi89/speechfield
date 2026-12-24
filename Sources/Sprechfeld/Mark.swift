@@ -16,9 +16,10 @@ enum Mark {
         }
         for s: CGFloat in [-1, 1] { bar(s * 4.4, 7); bar(s * 7.4, 3.4) }
     }
-    static func menuBar() -> NSImage {
-        let i = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { draw(in: $0, color: .black); return true }
-        i.isTemplate = true; i.accessibilityDescription = "Speechfield"; return i
+    /// Red while dictating. Not a tinted template: macOS draws those black on a dark menu bar.
+    static func menuBar(recording: Bool = false) -> NSImage {
+        let i = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { draw(in: $0, color: recording ? .systemRed : .black); return true }
+        i.isTemplate = !recording; i.accessibilityDescription = "Speechfield"; return i
     }
     static func appIcon(_ side: CGFloat) -> NSBitmapImageRep {
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(side), pixelsHigh: Int(side), bitsPerSample: 8,

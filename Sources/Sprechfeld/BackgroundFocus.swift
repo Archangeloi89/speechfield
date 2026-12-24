@@ -18,6 +18,13 @@ enum BackgroundFocus {
     private static let getPSN = symbol(anywhere, "GetProcessForPID", GetPSN.self)
     private static let getWindow = symbol(anywhere, "_AXUIElementGetWindow", GetWindow.self)
 
+    /// The number under which the window server knows the window of `element`.
+    static func windowNumber(_ element: AXUIElement) -> UInt32? {
+        guard let getWindow, let w = FieldTarget.value(element, kAXWindowAttribute), CFGetTypeID(w) == AXUIElementGetTypeID() else { return nil }
+        var n: UInt32 = 0
+        return getWindow(w as! AXUIElement, &n) == 0 && n != 0 ? n : nil
+    }
+
     /// Runs `body` while the window of `element` believes it is active. False: not possible.
     static func with(_ element: AXUIElement, pid: pid_t, _ body: () -> Void) -> Bool {
         guard let post, let getPSN, let getWindow,

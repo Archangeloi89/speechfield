@@ -58,7 +58,8 @@ actor LiveTranscriber {
         }
         fullPasses = 0; nanoPasses = 0
         var gate = me.map(VoiceGate.init(me:))
-        let rate = 16000, step = rate * 2 / 5
+        // The Neural Engine is about twice as fast, so it may look more often.
+        let rate = 16000, step = useFull ? rate * 2 / 5 : rate / 4
         var committer = WordCommitter()
         var window: [Float] = []
         var seen = 0                      // samples in the window at the last pass

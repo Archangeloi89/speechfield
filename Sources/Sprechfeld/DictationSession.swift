@@ -3,7 +3,8 @@ import FluidAudio
 
 /// One dictation: from the first hotkey press until the text has been delivered.
 final class DictationSession: @unchecked Sendable {
-    struct State { var target: String?; var pid: pid_t?; var tentative = ""; var waiting = 0; var listening = true }
+    struct State { var target: String?; var pid: pid_t?; var tentative = ""; var waiting = 0; var listening = true; var searching = false; var field: FieldTarget? }
+    struct PasswordField: LocalizedError { var errorDescription: String? { "Speechfield does not write into password fields" } }
 
     let id = UUID()
     let audio = AudioBuffer16k()
@@ -27,7 +28,7 @@ final class DictationSession: @unchecked Sendable {
     private(set) var field: FieldTarget?      // writer queue; stable once the session has ended
     private(set) var before = ""
 
-    init(target: FieldTarget?) { self.target = target; state.target = target?.appName }
+    init(target: FieldTarget? = nil) { self.target = target; state.target = target?.appName; state.searching = target == nil }
 
     private func remember(_ f: FieldTarget) {
         field = f; before = f.text ?? ""
@@ -39,7 +40,18 @@ final class DictationSession: @unchecked Sendable {
     }
 
     func run(_ transcriber: LiveTranscriber, clean: Bool, useFull: Bool, me: [Float]? = nil) {
-        writer.async { if let t = self.target { self.remember(t) }; self.pump() }
+        writer.async {
+            if let t = self.target { self.remember(t) } else if !self.discards {
+                // The microphone is already on while the field is looked up.
+                switch FieldTarget.current(pid: self.startApp) {
+                case .field(let f): self.target = f; self.state.target = f.appName; self.remember(f)
+                case .password: self.failure = PasswordField(); self.cancelled = true; self.audio.finish()
+                case .none: break
+                }
+            }
+            self.state.searching = false
+            self.pump()
+        }
         Task {
             var failure: Error?
             do {
@@ -175,5 +187,5 @@ final class DictationSession: @unchecked Sendable {
         return true
     }
 
-    private func publish() { state.pid = cancelled ? nil : target?.pid; let s = state; DispatchQueue.main.async { self.onState?(s) } }
+    private func publish() { state.pid = cancelled ? nil : target?.pid; state.field = cancelled ? nil : target; let s = state; DispatchQueue.main.async { self.onState?(s) } }
 }

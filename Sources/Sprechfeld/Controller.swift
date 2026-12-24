@@ -14,9 +14,9 @@ import SwiftUI
     @Published private(set) var needsMicrophone = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
     @Published var useFull: Bool { didSet { prefs.set(useFull, forKey: "useFull"); if useFull { warmUp() } } }
     @Published var onlyMe: Bool { didSet { prefs.set(onlyMe, forKey: "onlyMe"); if onlyMe { Task { try? await VoicePrint.shared.load() } } } }
-    @Published var cancelsPlayback: Bool { didSet { prefs.set(cancelsPlayback, forKey: "cancelsPlayback") } }
+    @Published var cancelsPlayback: Bool { didSet { prefs.set(cancelsPlayback, forKey: "cancelsPlayback"); readyMicrophone() } }
     @Published var clean: Bool { didSet { prefs.set(clean, forKey: "clean") } }
-    @Published var microphoneUID: String { didSet { prefs.set(microphoneUID, forKey: "microphone") } }
+    @Published var microphoneUID: String { didSet { prefs.set(microphoneUID, forKey: "microphone"); readyMicrophone() } }
     /// Shortcuts besides ⌥ Space.
     @Published private(set) var extras: [Shortcut] = []
     @Published var openAtLogin = SMAppService.mainApp.status == .enabled {
@@ -33,6 +33,7 @@ import SwiftUI
     private var session: DictationSession?
     private var returnKey: ReturnKey?
     private var levelTimer: Timer?
+    private let outline = FieldOutline()
     private lazy var overlay = Overlay { [weak self] in self?.overlayButton() }
 
     init() {
@@ -41,7 +42,7 @@ import SwiftUI
         cancelsPlayback = prefs.object(forKey: "cancelsPlayback") as? Bool ?? true
         clean = prefs.object(forKey: "clean") as? Bool ?? true
         microphoneUID = prefs.string(forKey: "microphone") ?? ""
-func saved<T: Decodable>(_ k: String) -> T? { prefs.data(forKey: k).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
+        func saved<T: Decodable>(_ k: String) -> T? { prefs.data(forKey: k).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
         extras = saved("extraShortcuts") ?? (saved("extraShortcut") as Shortcut?).map { [$0] } ?? []
     }
 
@@ -62,6 +63,15 @@ func saved<T: Decodable>(_ k: String) -> T? { prefs.data(forKey: k).flatMap { tr
         }
     }
 
+    private func setUpMicrophone() {
+        microphone.deviceUID = microphoneUID.isEmpty ? nil : microphoneUID
+        microphone.cancelsPlayback = cancelsPlayback
+    }
+    private func readyMicrophone() {
+        guard !needsMicrophone, session == nil else { return }
+        setUpMicrophone(); microphone.keepReady()
+    }
+
     private func warmUp() { Task { try? await FullModel.shared.load() } }
 
     func refresh() {
@@ -69,6 +79,7 @@ func saved<T: Decodable>(_ k: String) -> T? { prefs.data(forKey: k).flatMap { tr
         Vocabulary.shared.reload()
         needsAccessibility = !AXIsProcessTrusted()
         needsMicrophone = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
+        readyMicrophone()
     }
 
     var microphoneName: String { microphones.first { $0.uid == microphoneUID }?.name ?? "System default" }
@@ -87,31 +98,29 @@ func saved<T: Decodable>(_ k: String) -> T? { prefs.data(forKey: k).flatMap { tr
 
     func toggle() {
         if let session { microphone.stop(); session.stopListening(); dictating = false; return }
-        Learner.shared.stop()
-        refresh()
+        needsAccessibility = !AXIsProcessTrusted()
+        needsMicrophone = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
         if needsAccessibility { overlay.notice("Allow Speechfield under Accessibility first", seconds: 8); return openPermission("Accessibility") }
         if needsMicrophone { overlay.notice("Allow Speechfield to use the microphone first", seconds: 8); return openPermission("Microphone") }
-        var target: FieldTarget?
-        switch FieldTarget.current() {
-        case .password: return overlay.notice("Speechfield does not write into password fields")
-        case .field(let f): target = f
-        case .none: break
-        }
-        let s = DictationSession(target: target)
-        microphone.deviceUID = microphoneUID.isEmpty ? nil : microphoneUID
-        microphone.cancelsPlayback = cancelsPlayback
+        // The microphone comes first, so the first word is not lost. The rest follows while the user already speaks.
+        let s = DictationSession()
+        setUpMicrophone()
         do { try microphone.start(into: s.audio) } catch { return overlay.notice(error.localizedDescription) }
         session = s; dictating = true
-        overlay.show(); overlay.model.state = .init(target: target?.appName)
+        overlay.show(); overlay.model.state = .init(searching: true)
+        Learner.shared.stop()
         s.onState = { [weak self, weak s] state in
-            MainActor.assumeIsolated { if let self, self.session === s { self.overlay.model.state = state; self.returnKey?.pid = state.pid } }
+            MainActor.assumeIsolated { if let self, self.session === s { self.overlay.model.state = state; self.returnKey?.pid = state.pid
+                self.outline.follow(state.listening ? state.field : nil) } }
         }
         s.onEnd = { [weak self, weak s] text, error in
             MainActor.assumeIsolated {
                 guard let self, self.session === s else { return }
                 self.microphone.stop(); self.levelTimer?.invalidate(); self.session = nil; self.dictating = false
+                self.outline.follow(nil)
                 self.returnKey?.stop(); self.returnKey = nil
-                if let error { self.overlay.notice("Dictation stopped: \(error.localizedDescription)", seconds: 8) } else { self.overlay.close() }
+                if let error = error as? DictationSession.PasswordField { self.overlay.notice(error.localizedDescription) }
+                else if let error { self.overlay.notice("Dictation stopped: \(error.localizedDescription)", seconds: 8) } else { self.overlay.close() }
             }
         }
         levelTimer = .scheduledTimer(withTimeInterval: 0.07, repeats: true) { [weak self, weak s] _ in
@@ -119,9 +128,9 @@ func saved<T: Decodable>(_ k: String) -> T? { prefs.data(forKey: k).flatMap { tr
         }
         // Return first completes the text, then sends it.
         let key = ReturnKey { [weak s] in s?.returnPressed(held: true) }
-        key.pid = target?.pid
         if key.start() { returnKey = key }
         s.run(transcriber, clean: clean, useFull: useFull, me: onlyMe ? Voices.shared.me?.print : nil)
+        DispatchQueue.main.async { self.refresh() }
     }
 
     private func overlayButton() {

@@ -17,7 +17,7 @@ import SwiftUI
         popover.behavior = .transient
         popover.contentViewController = NSHostingController(rootView: PanelView(c: controller) { [weak self] in self?.popover.performClose(nil) })
         (popover.contentViewController as? NSHostingController<PanelView>)?.sizingOptions = .preferredContentSize
-        watch = controller.$dictating.sink { [weak self] on in self?.item.button?.contentTintColor = on ? .systemRed : nil }
+        watch = controller.$dictating.sink { [weak self] on in self?.item.button?.image = Mark.menuBar(recording: on) }
         controller.start()
     }
 
@@ -66,7 +66,7 @@ import SwiftUI
         add("Transcribe recordings…", "waveform", enabled: Recordings.shared.progress == nil) { c.chooseFile() }
         menu.addItem(.separator())
         add("GPU, best accuracy", on: c.useFull) { c.useFull = true }
-        add("Neural Engine, low power", on: !c.useFull) { c.useFull = false }
+        add("Neural Engine, faster, low power", on: !c.useFull) { c.useFull = false }
         menu.addItem(.separator())
         let m = sub("Microphone", "mic")
         add("System default", on: c.microphoneName == "System default", to: m) { c.microphoneUID = "" }
