@@ -1,25 +1,106 @@
-# Speechfield
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.webp">
+    <img src="docs/assets/hero-light.webp" width="100%" alt="Speechfield. Dictation that stays in its field. A letter is being dictated into a text field with a thin teal frame, while a window with a planting calendar is open in front of it. A small pill under the menu bar shows that Speechfield is listening.">
+  </picture>
+</p>
 
-Dictation for the Mac that writes into the text field where you started, even while you look something up elsewhere. Everything is recognized on your Mac, in German, English and a mix of both.
+<p align="center">
+  <a href="https://github.com/Archangeloi89/speechfield/releases/latest"><b>Download</b></a>
+  &nbsp;·&nbsp; <a href="#install">Install</a>
+  &nbsp;·&nbsp; <a href="#languages-and-models">Languages and models</a>
+  &nbsp;·&nbsp; <a href="#private-by-design">Privacy</a>
+  &nbsp;·&nbsp; <a href="#license">License</a>
+</p>
 
-- **Start and stop** with ⌥ Space, a mouse button or a key on a remote. A thin frame shows the field that receives the text.
-- **Two models:** the GPU for the best accuracy, the Neural Engine for speed and low power.
-- **Names and jargon** are learned from your corrections and shared between your Macs through iCloud Drive.
-- **Only allowed speakers** leaves out everyone else in the room.
-- **Recordings** become text with speaker names and times.
+**Speak, and keep looking around.** Speechfield is a small menu-bar app for the Mac by [Jiri Arion Rose](https://jiriarion.com). Click into a text field, press ⌥ Space and talk. The words appear while you speak, with punctuation, and they keep going to that same field even when you click away to look something up.
 
-Needs an Apple silicon Mac with macOS 14 or newer.
+Speech is recognized on your Mac. There is no account, no subscription and no cloud.
 
-## Privacy
+<sub>The picture above is an illustration. The one below shows the app's real windows with invented content.</sub>
 
-Audio, text and voice profiles stay on your Mac. The vocabulary goes to your own iCloud Drive if you use it. The only connection the app makes itself is the update check: once a day it asks GitHub for the latest release and downloads it if there is one. Turn it off in the gear menu under **Update automatically**. An update is installed only if its checksum, signature and Apple's notarization are valid.
+## At a glance
 
-## Building
+- **Stays in its field.** The text goes where you started, not to whichever window is in front. A thin frame shows the field.
+- **Starts at once.** The microphone is ready before you press the key, so the first word is not lost.
+- **Two models.** The GPU for the best accuracy, the Neural Engine for speed and low power.
+- **14 languages**, detected as you speak. German and English can even share a sentence.
+- **Learns your words.** Correct a name once, and it is spelled that way from then on.
+- **Only allowed speakers.** Save your voice, and other people in the room are left out.
+- **Recordings to text**, one file or a whole folder, with speakers and times.
+- **Your own shortcut:** a key combination, a mouse button or a button on a remote. Add as many as you like.
 
-`scripts/build-runtime.sh` builds the speech runtime, `scripts/build-app.sh` the app. The models are not in this repository; [THIRD-PARTY.md](THIRD-PARTY.md) lists where they come from. `scripts/release.sh` makes a release.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/app-dark.webp">
+    <img src="docs/assets/app-light.webp" width="100%" alt="Speechfield's windows. The menu-bar panel with Start dictation, the choice between GPU and Neural Engine, microphone, noise reduction and allowed speakers. Beside it the searchable history, the vocabulary with correct spellings, and the voices that are allowed to dictate.">
+  </picture>
+</p>
+
+## Dictating
+
+- **Start and stop** with the same shortcut. Click into another field and press it there, and the dictation moves along.
+- **Return** waits for the last word and its full stop, then sends the message or begins the new line.
+- **Nothing is lost.** If a field cannot take text in the background, the words wait until you click back into it. Every dictation is also in the searchable **History**.
+- **Skip “um” and repeats** gives you clean sentences. Turn it off for a word-for-word record.
+- **Reduce noise and echo** removes background noise and whatever your Mac is playing.
+
+Speechfield never writes into password fields.
+
+## Names and special terms
+
+Enter them under **Vocabulary**, or simply correct them in the text after dictating: Speechfield notices and remembers. The list syncs between your Macs through your own iCloud Drive.
+
+## Voices
+
+Read a short text aloud for 15 seconds and turn on **Only allowed speakers**. You can allow more people the same way. The text then appears a little later, because each voice is checked first. The filter is good, not perfect: some words of others can still come through.
+
+## Recordings
+
+Choose **Transcribe recordings…** and pick files or a folder. Each recording gets a text file (Markdown) beside it, with speaker names and times. Saved voices are recognized; others are called Speaker 1, Speaker 2 until you name them. Common formats work, including WAV, MP3, M4A, FLAC and AIFF.
+
+## Languages and models
+
+Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish and Vietnamese.
+
+German and English are tested in daily use. The other languages come with the models; French, Spanish, Arabic, Chinese, Japanese, Korean and Vietnamese had a short check.
+
+| Used for | Model | Download |
+| :-- | :-- | --: |
+| GPU, best accuracy, and recordings | [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0), 4-bit | 1.4 GB |
+| Neural Engine, faster, low power | [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | 454 MB |
+| Telling voices apart | [Community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) by pyannote | 21 MB |
+
+The app itself is small. On first launch it downloads the models from Hugging Face and checks every file. You can dictate as soon as the first one has arrived. Newer models come with app updates, once they have been tested with Speechfield.
+
+## Install
+
+You need a Mac with Apple silicon, macOS 14 or later and about 2.5 GB of free space.
+
+1. Download the **.dmg** from the [latest release](https://github.com/Archangeloi89/speechfield/releases/latest), open it and drag Speechfield onto Applications.
+2. Open it and allow **Microphone** and **Accessibility**. macOS needs the second one to let an app write into other apps.
+3. Wait for “Ready”, click into a text field and press **⌥ Space**.
+
+Speechfield is signed with a Developer ID and notarized by Apple. It opens at login and updates itself in a quiet moment, never during a dictation. Both can be turned off in the gear menu.
+
+## Private by design
+
+- **Your voice stays on your Mac**, and so do the text, the history and the voice profiles. Dictated audio is not saved.
+- **To spell names correctly**, Speechfield reads the visible text of the window you dictate into. To learn from corrections, it looks at that field for up to 90 seconds afterwards. Only the words it learned are kept.
+- **Two connections, nothing else:** Hugging Face for the models, and GitHub once a day for updates. Neither receives anything about you beyond what any download reveals, such as your IP address. There are no analytics.
+- **The vocabulary** goes to your own iCloud Drive if you use it.
+
+## Good to know
+
+- Microsoft Word does not reveal its text to other apps. Dictation works there, but Speechfield cannot learn from corrections or add the space before the first word.
+- Speech recognition makes mistakes. Read important text once more before you send it.
+
+## Building it yourself
+
+`scripts/build-runtime.sh` builds the speech runtime and `scripts/build-app.sh` the app. Signing needs your own certificate. `scripts/release.sh` makes a release.
 
 ## License
 
-Free to use, also at work. The source is available, but it is not open source: see [LICENSE](LICENSE). Third-party parts keep [their own licenses](THIRD-PARTY.md).
+Speechfield is free to use, also at work. The source is available, but it is not open source: see [LICENSE](LICENSE). The models and libraries belong to their makers and keep [their own licenses](THIRD-PARTY.md).
 
 © 2026 Jiri Arion Rose
