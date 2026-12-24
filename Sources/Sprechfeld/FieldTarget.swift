@@ -100,6 +100,17 @@ final class FieldTarget {
         return false
     }
 
+    /// Return, typed after everything written before it.
+    func pressReturn() {
+        let press = { [self] in
+            for down in [true, false] {
+                guard let e = CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState), virtualKey: 36, keyDown: down) else { continue }
+                e.flags = []; e.setIntegerValueField(.eventSourceUserData, value: ReturnKey.ownEvent); e.postToPid(pid)
+            }
+        }
+        if isFrontmost { press() } else { _ = BackgroundFocus.with(element, pid: pid, press) }
+    }
+
     private func insertThroughAccessibility(_ s: String) -> Bool {
         guard let before = text else { return false }
         guard AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, s as CFString) == .success,

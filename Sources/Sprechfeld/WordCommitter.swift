@@ -9,6 +9,7 @@ struct WordCommitter {
     private var previous: [String] = []
     private var pendingPunctuation = ""
     private var anythingWritten = false
+    private var carried = false               // the punctuation comes from the previous window
     private static let closing = CharacterSet(charactersIn: ".,;:!?…)]}\"”“»«’")
     private static let guardWords = 2
 
@@ -45,8 +46,9 @@ struct WordCommitter {
     }
 
     /// `settled`: the speaker paused, so every word may be released.
-    /// `closing`: the audio window ends here, so final punctuation is released too.
-    mutating func update(_ text: String, settled: Bool, closing: Bool) -> String {
+    /// `closing`: the audio window ends here. Its last punctuation still waits for the next words.
+    /// `final`: nothing follows, so that punctuation is released too.
+    mutating func update(_ text: String, settled: Bool, closing: Bool, final: Bool) -> String {
         let raw = Self.words(text), h = raw.map(Self.norm)
         let from = resumeIndex(h)
         var end = from
@@ -59,6 +61,9 @@ struct WordCommitter {
         if from > 0, from <= raw.count, !committed.isEmpty { pendingPunctuation = Self.split(raw[from - 1]).tail }
         for i in from..<max(from, end) {
             let part = Self.split(raw[i])
+            // The next window goes on in lower case, so the sentence had not ended after all.
+            if carried, pendingPunctuation == ".", part.core.first?.isLowercase == true { pendingPunctuation = "" }
+            carried = false
             out += pendingPunctuation + (anythingWritten ? " " : "") + part.core
             pendingPunctuation = part.tail
             anythingWritten = true
@@ -66,8 +71,11 @@ struct WordCommitter {
         }
         tentative = raw[max(from, end)...].joined(separator: " ")
         if closing {
+            committed = []; previous = []; tentative = ""; carried = true
+        }
+        if final {
             out += pendingPunctuation
-            pendingPunctuation = ""; committed = []; previous = []; tentative = ""
+            pendingPunctuation = ""; carried = false; anythingWritten = false
         }
         return out
     }

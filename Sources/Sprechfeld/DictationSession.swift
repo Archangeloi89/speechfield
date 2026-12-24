@@ -3,7 +3,7 @@ import FluidAudio
 
 /// One dictation: from the first hotkey press until the text has been delivered.
 final class DictationSession: @unchecked Sendable {
-    struct State { var target: String?; var tentative = ""; var waiting = 0; var listening = true }
+    struct State { var target: String?; var pid: pid_t?; var tentative = ""; var waiting = 0; var listening = true }
 
     let id = UUID()
     let audio = AudioBuffer16k()
@@ -50,8 +50,9 @@ final class DictationSession: @unchecked Sendable {
                         self.state.tentative = u.tentative
                         if !u.commit.isEmpty { self.log?("commit: \(u.commit)") }
                         self.deliver()
+                        if u.complete { self.passReturnOn() }
                         if !u.commit.isEmpty, !self.discards {
-                            let (id, app, text) = (self.id, self.state.target, self.transcript)
+                            let (id, app, text) = (self.id, self.state.target, self.transcript.trimmingCharacters(in: .newlines))
                             DispatchQueue.main.async { History.shared.record(id, app: app, text: text) }
                         }
                     }
@@ -95,10 +96,25 @@ final class DictationSession: @unchecked Sendable {
     }
 
     private var returned: Date?
-    /// The user pressed Return. It only counts in our own field.
-    func returnPressed() {
-        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        writer.async { if let t = self.target, self.started, front == t.pid { self.returned = Date() } }
+    private var returnWaiting: Date?
+    /// The user pressed Return. `held`: the key was kept back, so it must be passed on in any case.
+    func returnPressed(held: Bool) {
+        writer.async { [self] in
+            guard let t = target, !cancelled else { return }
+            guard held else { if started { returned = Date() }; return }
+            guard returnWaiting == nil else { return }
+            // Another field of the same app, or everything is written already: nothing to wait for.
+            if !t.isFocusedInItsApp || (transcribed && outbox.isEmpty) { t.pressReturn(); return }
+            returnWaiting = Date(); audio.requestFlush()
+            writer.asyncAfter(deadline: .now() + 2.5) { self.passReturnOn() }
+        }
+    }
+    /// The last words and their full stop are in the field; now the key may go through.
+    private func passReturnOn() {
+        guard let since = returnWaiting, let t = target else { return }
+        returnWaiting = nil; t.pressReturn(); returned = Date()
+        if !transcript.isEmpty { transcript += "\n" }
+        log?(String(format: "Return passed on after %.2f s", Date().timeIntervalSince(since)))
     }
     private var written = "", lastSeen = "", ticks = 0, goneFor = 0      // writer queue
 
@@ -126,7 +142,7 @@ final class DictationSession: @unchecked Sendable {
     /// Words still on their way belong to the sent message. They stay in the history, not in the empty field.
     private func finishSent() {
         cancelled = true; audio.finish(); log?("sent, dictation ended")
-        let t = transcript, seen = lastSeen, b = before
+        let t = transcript.trimmingCharacters(in: .newlines), seen = lastSeen, b = before
         DispatchQueue.main.async {
             Vocabulary.shared.see("")
             if Learner.shared.enabled, !seen.isEmpty { Learner.shared.learn(transcript: t, before: b, after: seen) }
@@ -150,7 +166,7 @@ final class DictationSession: @unchecked Sendable {
 
     private func finished() -> Bool {
         guard cancelled || (transcribed && (outbox.isEmpty || failure != nil)) else { return false }
-        let t = transcript, f = failure, written = !cancelled && f == nil
+        let t = transcript.trimmingCharacters(in: .newlines), f = failure, written = !cancelled && f == nil
         DispatchQueue.main.async {
             Vocabulary.shared.see("")
             if written, let field = self.field { Learner.shared.watch(field, transcript: t, before: self.before) }
@@ -159,5 +175,5 @@ final class DictationSession: @unchecked Sendable {
         return true
     }
 
-    private func publish() { let s = state; DispatchQueue.main.async { self.onState?(s) } }
+    private func publish() { state.pid = cancelled ? nil : target?.pid; let s = state; DispatchQueue.main.async { self.onState?(s) } }
 }

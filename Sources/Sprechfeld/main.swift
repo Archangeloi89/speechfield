@@ -43,6 +43,9 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
             if case .field(let f) = FieldTarget.current(pid: pid) { print("move: \(session.move(to: f)), again: \(session.move(to: f))") } else { print("move: no field") }
         }
     }
+    if let r = args.firstIndex(of: "--return"), let at = Double(args[r + 1]) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + at) { print("Return pressed"); session.returnPressed(held: true) }
+    }
     Thread.detachNewThread {
         for s in stride(from: 0, to: samples.count, by: 800) {
             session.audio.append(Array(samples[s..<min(s + 800, samples.count)])); usleep(50_000)
@@ -94,6 +97,13 @@ if let i = CommandLine.arguments.firstIndex(of: "--render") { try renderViews(to
 // Build step: downloads the speaker models into <folder>.
 if let i = CommandLine.arguments.firstIndex(of: "--fetch-voices") {
     _ = try await OfflineDiarizerModels.load(from: URL(fileURLWithPath: CommandLine.arguments[i + 1])); exit(0)
+}
+// Test mode: are remote buttons recognisable on this macOS, and are reserved keys refused?
+if CommandLine.arguments.contains("--keys") {
+    print("device lookup available:", RemoteKeys.isSupported)
+    print("⌘C refused:", Shortcut(keyCode: 8, modifiers: 256, name: "⌘ C").isReserved)
+    let u = Shortcut(.init(media: false, code: 8, modifiers: 256, device: "Ulanzi Dial")), p = Shortcut(.init(media: true, code: 16, modifiers: 0, device: "Ulanzi Dial"))
+    print(u.name, u.isReserved, "|", p.name, p.isReserved, "|", try JSONDecoder().decode(Shortcut.self, from: JSONEncoder().encode(p)) == p); exit(0)
 }
 // Design check: shows the indicator for three seconds.
 if CommandLine.arguments.contains("--pill") {

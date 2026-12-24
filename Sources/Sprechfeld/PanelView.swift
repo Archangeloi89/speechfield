@@ -85,7 +85,14 @@ struct PanelView: View {
                 }
                 Spacer()
                 Menu {
-                    Button(c.extra.map { "Second shortcut: \($0.name)…" } ?? "Add a second shortcut…") { close(); after { c.recordShortcut() } }
+                    if let s = c.extra {
+                        Section("Second shortcut: \(s.name)") {
+                            Button("Change…") { close(); after { c.recordShortcut() } }
+                            Button("Remove") { c.removeShortcut() }
+                        }
+                    } else {
+                        Button("Add a second shortcut…") { close(); after { c.recordShortcut() } }
+                    }
                     Toggle("Open at login", isOn: $c.openAtLogin)
                     Divider()
                     Button("Quit Sprechfeld") { NSApp.terminate(nil) }

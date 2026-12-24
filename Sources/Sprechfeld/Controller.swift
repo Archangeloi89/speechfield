@@ -30,6 +30,7 @@ import SwiftUI
     private let transcriber = LiveTranscriber()
     private let microphone = Microphone()
     private var session: DictationSession?
+    private var returnKey: ReturnKey?
     private var levelTimer: Timer?
     private lazy var overlay = Overlay { [weak self] in self?.overlayButton() }
 
@@ -45,11 +46,6 @@ import SwiftUI
     func start() {
         HotKeys.shared.onPress = { [weak self] in self?.press() }
         registerShortcuts(); refresh()
-        // Only Return matters here, to notice that a message was sent. No other key is looked at.
-        NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] e in
-            guard e.keyCode == 36 || e.keyCode == 76, e.modifierFlags.isDisjoint(with: [.shift, .option]) else { return }
-            MainActor.assumeIsolated { self?.session?.returnPressed() }
-        }
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { if self?.session == nil { FullModel.shared.unloadIfIdle(for: 600) } }
@@ -106,18 +102,23 @@ import SwiftUI
         session = s; dictating = true
         overlay.show(); overlay.model.state = .init(target: target?.appName)
         s.onState = { [weak self, weak s] state in
-            MainActor.assumeIsolated { if let self, self.session === s { self.overlay.model.state = state } }
+            MainActor.assumeIsolated { if let self, self.session === s { self.overlay.model.state = state; self.returnKey?.pid = state.pid } }
         }
         s.onEnd = { [weak self, weak s] text, error in
             MainActor.assumeIsolated {
                 guard let self, self.session === s else { return }
                 self.microphone.stop(); self.levelTimer?.invalidate(); self.session = nil; self.dictating = false
+                self.returnKey?.stop(); self.returnKey = nil
                 if let error { self.overlay.notice("Dictation stopped: \(error.localizedDescription)", seconds: 8) } else { self.overlay.close() }
             }
         }
         levelTimer = .scheduledTimer(withTimeInterval: 0.07, repeats: true) { [weak self, weak s] _ in
             MainActor.assumeIsolated { self?.overlay.model.push(s?.audio.level ?? 0) }
         }
+        // Return first completes the text, then sends it.
+        let key = ReturnKey { [weak s] in s?.returnPressed(held: true) }
+        key.pid = target?.pid
+        if key.start() { returnKey = key }
         s.run(transcriber, clean: clean, useFull: useFull, me: onlyMe ? Voices.shared.me?.print : nil)
     }
 
@@ -175,25 +176,45 @@ import SwiftUI
 
     // MARK: Shortcuts
 
-    private func registerShortcuts() { refused = HotKeys.shared.register([.optionSpace] + (extra.map { [$0] } ?? [])) }
+    private func registerShortcuts() {
+        if extra?.isReserved == true { setExtra(nil) }
+        refused = HotKeys.shared.register([.optionSpace] + (extra.map { $0.press == nil ? [$0] : [] } ?? []))
+        RemoteKeys.shared.onPress = { [weak self] in self?.press() }
+        RemoteKeys.shared.listen(for: extra?.press)
+    }
 
     func recordShortcut() {
         let a = NSAlert()
         a.messageText = "Press the second shortcut"
-        a.informativeText = "Press a function key, or a key together with ⌃, ⌥ or ⌘. You can also press the button on your Ulanzi."
-        a.addButton(withTitle: "Cancel"); if extra != nil { a.addButton(withTitle: "Remove") }
-        _ = HotKeys.shared.register([])
+        a.informativeText = "Press any button on your Ulanzi, a function key, or a key together with ⌃ or ⌥."
+        a.addButton(withTitle: "Cancel")
+        _ = HotKeys.shared.register([]); RemoteKeys.shared.listen(for: nil)
+        var done = false
+        RemoteKeys.shared.record { [weak self] p in
+            guard !done else { return }
+            done = true
+            MainActor.assumeIsolated { self?.setExtra(Shortcut(p)) }
+            NSApp.stopModal(withCode: .OK)
+        }
         let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-            guard let s = Shortcut(event: e) else { if e.keyCode == 53 { return e }; NSSound.beep(); return nil }
+            guard let s = Shortcut(event: e), !s.isReserved else {
+                if e.keyCode == 53 { return e }
+                a.informativeText = "That key is needed for typing or in other apps. Try a button on your Ulanzi, a function key, or a key with ⌃ or ⌥."
+                NSSound.beep(); return nil
+            }
+            done = true
             MainActor.assumeIsolated { self?.setExtra(s == .optionSpace ? nil : s) }
             NSApp.stopModal(withCode: .OK); return nil
         }
         Self.comeForward()
-        if a.runModal() == .alertSecondButtonReturn { setExtra(nil) }
+        a.runModal()
+        done = true; RemoteKeys.shared.record(nil)
         a.window.orderOut(nil)
         if let monitor { NSEvent.removeMonitor(monitor) }
         registerShortcuts()
+        if let extra { overlay.notice("Second shortcut: \(extra.name)") }
     }
+    func removeShortcut() { setExtra(nil); registerShortcuts() }
     private func setExtra(_ s: Shortcut?) {
         extra = s; prefs.set(s.flatMap { try? JSONEncoder().encode($0) }, forKey: "extraShortcut")
     }

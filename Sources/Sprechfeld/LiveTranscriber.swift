@@ -29,7 +29,7 @@ actor LiveTranscriber {
         return models!
     }
 
-    struct Update { let commit: String; let tentative: String }
+    struct Update { let commit: String; let tentative: String; var complete = false }
 
     /// Runs until `source` is finished and drained.
     func run(source: AudioBuffer16k, clean: Bool, useFull: Bool, me: [Float]?,
@@ -64,11 +64,13 @@ actor LiveTranscriber {
         var seen = 0                      // samples in the window at the last pass
         var lastWords: [String] = []
         var unchanged = 0                 // samples since the words last changed
+        var flush = false                 // write everything said so far, then go on
         while true {
-            var (fresh, finished) = source.take()
-            if gate != nil { fresh = await gate!.feed(fresh, finished: finished) }
+            var (fresh, finished, wanted) = source.take()
+            if wanted { flush = true }
+            if gate != nil { fresh = await gate!.feed(fresh, finished: finished || flush) }
             window += fresh
-            if !finished && window.count - seen < step {
+            if !finished && !flush && window.count - seen < step {
                 try await Task.sleep(for: .milliseconds(40)); continue
             }
             // Never drop audio: a backlog (such as during model loading) is split into windows.
@@ -79,17 +81,18 @@ actor LiveTranscriber {
                 rest = Array(window[cut...]); window = Array(window[..<cut])
             }
             let forced = !rest.isEmpty
-            let last = finished && !forced
+            let last = finished && !forced, complete = (finished || flush) && !forced
             let text = window.count < rate / 5 || lastWords.isEmpty && Self.isDigitalSilence(window) ? "" : try await read(window)
             let words = WordCommitter.words(text).map(WordCommitter.norm)
             unchanged = words == lastWords ? unchanged + window.count - seen : 0
             lastWords = words; seen = window.count
             let settled = unchanged >= rate * 4 / 5
             let long = window.count > rate * 20 && settled || window.count > rate * 26 && unchanged >= step
-            let closing = last || forced || (long && !words.isEmpty)
-            let commit = committer.update(text, settled: settled, closing: closing)
-            onUpdate(Update(commit: commit, tentative: committer.tentative))
+            let closing = complete || forced || (long && !words.isEmpty)
+            let commit = committer.update(text, settled: settled, closing: closing, final: complete)
+            onUpdate(Update(commit: commit, tentative: committer.tentative, complete: complete))
             if last { return }
+            if complete { flush = false }
             if closing {
                 window = rest; seen = 0; unchanged = 0; lastWords = []
             } else if words.isEmpty, window.count > rate * 3 {
@@ -116,7 +119,7 @@ actor LiveTranscriber {
 final class AudioBuffer16k: @unchecked Sendable {
     private let lock = NSLock()
     private var samples: [Float] = []
-    private var done = false
+    private var done = false, flush = false
     private var _level: Float = 0
     var level: Float { lock.withLock { _level } }
     func append(_ s: [Float]) {
@@ -124,5 +127,7 @@ final class AudioBuffer16k: @unchecked Sendable {
         lock.withLock { samples += s; _level = rms }
     }
     func finish() { lock.withLock { done = true } }
-    func take() -> ([Float], Bool) { lock.withLock { defer { samples = [] }; return (samples, done) } }
+    /// Asks for everything said so far to be written now.
+    func requestFlush() { lock.withLock { flush = true } }
+    func take() -> ([Float], Bool, Bool) { lock.withLock { defer { samples = []; flush = false }; return (samples, done, flush) } }
 }

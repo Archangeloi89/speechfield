@@ -5,9 +5,33 @@ struct Shortcut: Codable, Equatable {
     var keyCode: UInt32
     var modifiers: UInt32
     var name: String
+    var media: Bool?          // a media key, such as pause
+    var device: String?       // only this remote, not the same key on the keyboard
+    private static let letters: [Int: String] = [kVK_ANSI_A: "A", kVK_ANSI_C: "C", kVK_ANSI_S: "S", kVK_ANSI_V: "V", kVK_ANSI_X: "X", kVK_ANSI_Z: "Z"]
+    private static let names: [Int: String] = [
+        kVK_Space: "Space", kVK_Return: "Return", kVK_Escape: "Esc", kVK_Tab: "Tab", kVK_Delete: "Delete",
+        kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4", kVK_F5: "F5", kVK_F6: "F6", kVK_F7: "F7",
+        kVK_F8: "F8", kVK_F9: "F9", kVK_F10: "F10", kVK_F11: "F11", kVK_F12: "F12", kVK_F13: "F13", kVK_F14: "F14",
+        kVK_F15: "F15", kVK_F16: "F16", kVK_F17: "F17", kVK_F18: "F18", kVK_F19: "F19", kVK_F20: "F20",
+        kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓"]
     static let optionSpace = Shortcut(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey), name: "⌥ Space")
 
     init(keyCode: UInt32, modifiers: UInt32, name: String) { self.keyCode = keyCode; self.modifiers = modifiers; self.name = name }
+
+    init(_ p: RemoteKeys.Press) {
+        let media: [Int64: String] = [0: "Volume up", 1: "Volume down", 7: "Mute", 16: "Pause", 17: "Next", 18: "Previous", 19: "Fast forward", 20: "Rewind"]
+        var label = ""
+        for (m, s) in [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")] where p.modifiers & UInt32(m) != 0 { label += s }
+        let key = p.media ? media[p.code] ?? "Media key \(p.code)" : label + (Self.names[Int(p.code)] ?? Self.letters[Int(p.code)] ?? "button \(p.code)")
+        self.init(keyCode: UInt32(p.code), modifiers: p.modifiers, name: (p.device.map { $0 + ", " } ?? "") + key)
+        self.media = p.media; device = p.device
+    }
+    /// Set for buttons that macOS cannot register as a normal shortcut.
+    var press: RemoteKeys.Press? {
+        media == true || device != nil ? .init(media: media == true, code: Int64(keyCode), modifiers: modifiers, device: device) : nil
+    }
+    /// ⌘C and its relatives belong to every app; taking one would break copying everywhere.
+    var isReserved: Bool { press == nil && (modifiers == UInt32(cmdKey) || modifiers == UInt32(cmdKey | shiftKey)) && !name.contains("F1") }
 
     init?(event: NSEvent) {
         let f = event.modifierFlags
@@ -16,12 +40,7 @@ struct Shortcut: Codable, Equatable {
         if f.contains(.option) { m |= optionKey; label += "⌥" }
         if f.contains(.shift) { m |= shiftKey; label += "⇧" }
         if f.contains(.command) { m |= cmdKey; label += "⌘" }
-        let special: [Int: String] = [
-            kVK_Space: "Space", kVK_Return: "Return", kVK_Escape: "Esc", kVK_Tab: "Tab", kVK_Delete: "Delete",
-            kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4", kVK_F5: "F5", kVK_F6: "F6", kVK_F7: "F7",
-            kVK_F8: "F8", kVK_F9: "F9", kVK_F10: "F10", kVK_F11: "F11", kVK_F12: "F12", kVK_F13: "F13", kVK_F14: "F14",
-            kVK_F15: "F15", kVK_F16: "F16", kVK_F17: "F17", kVK_F18: "F18", kVK_F19: "F19", kVK_F20: "F20",
-            kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓"]
+        let special = Self.names
         let code = Int(event.keyCode)
         let isFunction = special[code]?.hasPrefix("F") == true
         // A bare letter as a global shortcut would make it impossible to type that letter.
