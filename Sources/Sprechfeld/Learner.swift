@@ -99,7 +99,7 @@ import ApplicationServices
             // One ordinary word for another is an edit, not a hearing mistake to remember.
             guard newWord || (f.word.first?.isUppercase == true && !caseOnly && (severalWords || (v.isNameLike(f.word) && !Self.sameStem(f)))) else { continue }
             let key = f.heard + "\t" + f.word, count = (evidence.fixes[key] ?? 0) + 1
-            let sure = !known(f.heard) && !caseOnly && !Vocabulary.isCapitals(f.heard) && (count >= 2 || (newWord && !heardOrdinary))
+            let sure = !known(f.heard) && !caseOnly && !Vocabulary.isCapitals(f.heard) && (count >= 2 || !heardOrdinary)
             if sure || newWord {
                 v.learn(Term(word: f.word, heardAs: sure ? [f.heard] : [], learned: true))
                 log?("learned: \(f.word)" + (sure ? " = \(f.heard)" : ""))

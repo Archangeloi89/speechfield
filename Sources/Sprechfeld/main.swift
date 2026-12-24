@@ -21,6 +21,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
         case .none: print("no text field found"); exit(3)
         }
     }
+    _ = Learner.shared
     let session = DictationSession(target: target)
     // The run loop below must own the main thread, so nothing here may be awaited.
     let myVoice = args.contains("--only-me") ? Voices.shared.me?.print : nil

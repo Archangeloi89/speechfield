@@ -165,7 +165,9 @@ struct Term: Equatable, Identifiable {
         let best = screenWords.lazy.filter { abs($0.count - w.count) <= 2 }
             .map { ($0, Self.sound($0) == key ? 0 : Self.distance(w.lowercased(), $0.lowercased())) }
             .filter { $0.1 <= max(1, $0.0.count / 4) }.min { $0.1 < $1.1 }?.0
-        let found = best.flatMap { $0 != w && !rejected.contains($0) && (!isRealWord($0) || isNameLike($0)) ? $0 : nil }
+        // Stefan and Stephan both exist; the one on screen is meant. Other real words stay as they are.
+        let exists = isRealWord(w)
+        let found = best.flatMap { b in !exists || (isNameLike(w) && Self.sound(b) == key) ? b : nil }.flatMap { $0 != w && !rejected.contains($0) && (!isRealWord($0) || isNameLike($0)) ? $0 : nil }
         nearby[w] = .some(found)
         return found
     }
@@ -180,7 +182,7 @@ struct Term: Equatable, Identifiable {
             }
             s = s.split(separator: " ", omittingEmptySubsequences: false).map { piece in
                 let w = piece.trimmingCharacters(in: .punctuationCharacters)
-                guard w.count >= 4, !screenWords.contains(w), !terms.contains(where: { $0.word == w }), !isRealWord(w), let best = onScreen(w) else { return String(piece) }
+                guard w.count >= 4, !screenWords.contains(w), !terms.contains(where: { $0.word == w }), let best = onScreen(w) else { return String(piece) }
                 return piece.replacingOccurrences(of: w, with: best)
             }.joined(separator: " ")
         }

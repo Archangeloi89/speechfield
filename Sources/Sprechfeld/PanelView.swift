@@ -54,7 +54,7 @@ struct PanelView: View {
                         if on, voices.me == nil { close(); after { c.showVoices() } }
                     })).toggleStyle(.switch).controlSize(.mini).tint(tint)
                 }
-                row("Ignore sound from this Mac") { Toggle("Ignore sound from this Mac", isOn: $c.cancelsPlayback).toggleStyle(.switch).controlSize(.mini).tint(tint) }
+                row("Ignore this Mac’s sound") { Toggle("Ignore sound from this Mac", isOn: $c.cancelsPlayback).toggleStyle(.switch).controlSize(.mini).tint(tint) }
                 row("Skip “um” and repeats") { Toggle("Skip “um” and repeats", isOn: $c.clean).toggleStyle(.switch).controlSize(.mini).tint(tint) }
                 ForEach(c.refused, id: \.name) { Text("\($0.name) is used by another app").font(.caption).foregroundStyle(.orange) }
             }
