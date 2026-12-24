@@ -105,6 +105,21 @@ if CommandLine.arguments.contains("--keys") {
     let u = Shortcut(.init(media: false, code: 8, modifiers: 256, device: "Ulanzi Dial")), p = Shortcut(.init(media: true, code: 16, modifiers: 0, device: "Ulanzi Dial"))
     print(u.name, u.isReserved, "|", p.name, p.isReserved, "|", try JSONDecoder().decode(Shortcut.self, from: JSONEncoder().encode(p)) == p); exit(0)
 }
+// Test mode: posts a media key with and without us listening for it.  Sprechfeld --swallow <media key code>
+if let i = CommandLine.arguments.firstIndex(of: "--swallow"), let code = Int(CommandLine.arguments[i + 1]) {
+    var hits = 0
+    RemoteKeys.shared.onPress = { hits += 1 }
+    func tapKey() {
+        for state in [0x0a, 0x0b] {
+            NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: .init(rawValue: UInt(state << 8)), timestamp: 0, windowNumber: 0, context: nil,
+                               subtype: 8, data1: code << 16 | state << 8, data2: -1)?.cgEvent?.post(tap: .cghidEventTap)
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+    }
+    if CommandLine.arguments.contains("--free") { tapKey(); print("not listening, presses noticed:", hits); exit(0) }
+    RemoteKeys.shared.listen(for: .init(media: true, code: Int64(code), modifiers: 0, device: nil)); RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    tapKey(); print("listening, presses noticed:", hits); exit(0)
+}
 // Design check: shows the indicator for three seconds.
 if CommandLine.arguments.contains("--pill") {
     let app = NSApplication.shared; app.setActivationPolicy(.accessory)
