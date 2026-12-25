@@ -11,6 +11,7 @@
   &nbsp;·&nbsp; <a href="#languages-and-models">Languages and models</a>
   &nbsp;·&nbsp; <a href="#private-by-design">Privacy</a>
   &nbsp;·&nbsp; <a href="#license">License</a>
+  &nbsp;·&nbsp; <a href="#support-my-work">Support</a>
 </p>
 
 **Speak, and keep looking around.** Speechfield is a small menu-bar app for the Mac by [Jiri Arion Rose](https://jiriarion.com). Click into a text field, press ⌥ Space and talk. The words appear while you speak, with punctuation, and they keep going to that same field even when you click away to look something up.
@@ -100,6 +101,23 @@ Speechfield is signed with a Developer ID and notarized by Apple. It opens at lo
 
 - Microsoft Word does not reveal its text to other apps. Dictation works there, but Speechfield cannot learn from corrections or add the space before the first word.
 - Speech recognition makes mistakes. Read important text once more before you send it.
+
+## Support my work
+
+Speechfield is free, and it stays free. If it saves you some typing, your support keeps the work going: testing, new models, signed builds and what comes next.
+
+<p align="center">
+  <a href="https://buymeacoffee.com/HsERf62fiZ"><img src="docs/assets/support-button.svg" height="44" alt="Support my work"></a>
+</p>
+
+| Way | Good for |
+| :-- | :-- |
+| [Buy Me a Coffee](https://buymeacoffee.com/HsERf62fiZ) | Card or Apple Pay, once or monthly |
+| [PayPal](https://www.paypal.me/JiriArion) | With a PayPal account |
+| [Wise](https://wise.com/pay/me/jiriarionr) | Low fees, many currencies |
+| [Bitcoin](https://lesspull.com/#support) | The address is on the website of my other app, Less Pull |
+
+Without money: tell a friend, or [send feedback](https://github.com/Archangeloi89/speechfield/issues) that makes it better.
 
 ## Building it yourself
 
