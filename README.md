@@ -53,7 +53,9 @@ Enter them under **Vocabulary**, or simply correct them in the text after dictat
 
 ## Voices
 
-Read a short text aloud for 15 seconds and turn on **Only allowed speakers**. You can allow more people the same way. The text then appears a little later, because each voice is checked first. The filter is good, not perfect: some words of others can still come through.
+Read a short text aloud for 15 seconds and turn on **Only allowed speakers**. Save the people around you too: Speechfield then tells you apart more reliably, and leaves them out until you tick their name. The text then appears a little later, because each voice is checked first. The filter is good, not perfect: some words of others can still come through, above all when you speak at the same time.
+
+Saved voices sync between your Macs through your own iCloud Drive. You can turn this off under **Voices**.
 
 ## Recordings
 
@@ -89,10 +91,10 @@ Speechfield is signed with a Developer ID and notarized by Apple. It opens at lo
 
 ## Private by design
 
-- **Your voice stays on your Mac**, and so do the text, the history and the voice profiles. Dictated audio is not saved.
+- **Your voice stays on your Mac**, and so do the text and the history. Dictated audio is not saved.
 - **To spell names correctly**, Speechfield reads the visible text of the window you dictate into. To learn from corrections, it looks at that field for up to 90 seconds afterwards. Only the words it learned are kept.
 - **Two connections, nothing else:** Hugging Face for the models, and GitHub once a day for updates. Neither receives anything about you beyond what any download reveals, such as your IP address. There are no analytics.
-- **The vocabulary** goes to your own iCloud Drive if you use it.
+- **The vocabulary and saved voices** go to your own iCloud Drive if you use it. Voices stay on this Mac if you turn off syncing.
 
 ## Good to know
 

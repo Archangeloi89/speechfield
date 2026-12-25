@@ -35,7 +35,7 @@ actor LiveTranscriber {
     struct Update { let commit: String; let tentative: String; var complete = false }
 
     /// Runs until `source` is finished and drained.
-    func run(source: AudioBuffer16k, clean: Bool, useFull: Bool, allowed: [[Float]],
+    func run(source: AudioBuffer16k, clean: Bool, useFull: Bool, allowed: [[Float]], others: [[Float]] = [],
              onUpdate: @escaping @Sendable (Update) -> Void) async throws {
         let useFull = useFull && FullModel.isInstalled      // Nano takes over while the GPU model downloads
         if useFull { Task { try? await FullModel.shared.load() } }
@@ -61,7 +61,7 @@ actor LiveTranscriber {
                 transcriptMode: clean ? .clean : .verbatim).text
         }
         fullPasses = 0; nanoPasses = 0; restedSeconds = 0; rescues = 0
-        var gate = allowed.isEmpty ? nil : VoiceGate(allowed: allowed)
+        var gate = allowed.isEmpty ? nil : VoiceGate(allowed: allowed, others: others)
         // The Neural Engine is about twice as fast, so it may look more often.
         let rate = 16000, step = useFull ? rate * 2 / 5 : rate / 4
         var committer = WordCommitter()

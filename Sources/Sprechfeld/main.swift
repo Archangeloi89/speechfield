@@ -24,7 +24,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
     _ = Learner.shared
     let session = DictationSession(target: target)
     // The run loop below must own the main thread, so nothing here may be awaited.
-    let myVoice = args.contains("--only-me") ? Voices.shared.allowed.map(\.print) : []
+    let myVoice = args.contains("--only-me") ? Voices.shared.allowed.flatMap(\.prints) : []
     let t0 = Date()
     session.log = { print(String(format: "%5.1fs ", Date().timeIntervalSince(t0)) + $0) }
     session.onEnd = { text, error in print("RESULT: \(text)"); if let error { print("ERROR: \(error)") }
@@ -37,7 +37,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
     if let v = ProcessInfo.processInfo.environment["SPRECHFELD_VOCABULARY"] { Vocabulary.shared.apply(Vocabulary.parse(try String(contentsOfFile: v, encoding: .utf8))) }
     if target == nil { session.discardOutput() }
     session.run(LiveTranscriber(), clean: true, useFull: !args.contains("--nano"),
-                allowed: myVoice)
+                allowed: myVoice, others: Voices.shared.others.flatMap(\.prints))
     if let m = args.firstIndex(of: "--move"), let pid = pid_t(args[m + 1]) {
         DispatchQueue.global().asyncAfter(deadline: .now() + 7) {
             if case .field(let f) = FieldTarget.current(pid: pid) { print("move: \(session.move(to: f)), again: \(session.move(to: f))") } else { print("move: no field") }
@@ -165,11 +165,13 @@ if let i = CommandLine.arguments.firstIndex(of: "--gate") {
         let files = (fm.enumerator(at: root.appendingPathComponent(d), includingPropertiesForKeys: nil)!.allObjects as! [URL]).filter { $0.pathExtension == "flac" }.sorted { $0.path < $1.path }
         people.append(try files.reduce(into: []) { if $0.count < 16000 * 75 { $0 += try FileTranscriber.samples($1) } })
     }
-    struct Talk { var audio: [Float] = [], mine: [Bool?] = [], me: [Float] = [] }
+    struct Talk { var audio: [Float] = [], mine: [Bool?] = [], me: [Float] = [], other: [Float] = [], absent: [Float] = [] }
     var talks: [Talk] = []
     for (k, a) in people.enumerated() {
         var t = Talk(); t.me = VoicePrint.mean(try await VoicePrint.shared.prints(a, (0..<5).map { Double($0) * 3..<Double($0) * 3 + 3 }))
-        let other = people[(k + 1 + random(people.count - 1)) % people.count]
+        let o = (k + 1 + random(people.count - 1)) % people.count, other = people[o]
+        func voice(_ a: [Float]) async throws -> [Float] { VoicePrint.mean(try await VoicePrint.shared.prints(a, (0..<5).map { Double($0) * 3..<Double($0) * 3 + 3 })) }
+        t.other = try await voice(other); t.absent = try await voice(people[(0..<people.count).first { $0 != k && $0 != o }!])
         var at = [16000 * 16, 16000 * 5]
         for turn in 0..<12 {
             let who = turn % 2, n = 16000 + random(16000 * 4), source = who == 0 ? a : other
@@ -182,11 +184,11 @@ if let i = CommandLine.arguments.firstIndex(of: "--gate") {
     }
     print("\(talks.count) conversations")
     typealias T = VoiceGate.Tuning
-    let all: [(String, T)] = [("now", T()), ("never early", T(early: 0)), ("half seconds", T(hop: 8000, early: 0)), ("control", T(sure: -1))]
+    let all: [(String, T)] = [("now", T()), ("other known", T()), ("someone else known", T()), ("never early", T(early: 0)), ("half seconds", T(hop: 8000, early: 0)), ("control", T(sure: -1))]
     for (name, tuning) in all where CommandLine.arguments.count < i + 3 || name.hasPrefix(CommandLine.arguments[i + 2]) {
         var kept = [0, 0], total = [0, 0], waited = 0.0, released = 0, prints = 0, early = 0; let clock = Date()
         for t in talks {
-            var g = VoiceGate(allowed: [t.me]); g.tuning = tuning
+            var g = VoiceGate(allowed: [t.me], others: name.hasPrefix("other") ? [t.other] : name.hasPrefix("someone") ? [t.absent] : []); g.tuning = tuning
             var out: [Float] = []
             for s in stride(from: 0, to: t.audio.count, by: 1600) { out += await g.feed(Array(t.audio[s..<min(s + 1600, t.audio.count)]), finished: false) }
             out += await g.feed([], finished: true)
@@ -358,6 +360,49 @@ if let i = CommandLine.arguments.firstIndex(of: "--voices") {
         print("\(n)s: same 1%=\(q(same, 0.01)) 5%=\(q(same, 0.05)) 50%=\(q(same, 0.5)) | other 50%=\(q(other, 0.5)) 95%=\(q(other, 0.95)) 99%=\(q(other, 0.99)) max=\(q(other, 1)) | \(Int(Date().timeIntervalSince(t) * 1000 / Double(count))) ms each")
     }
     exit(0)
+}
+
+// Test mode: who says each word.  Speechfield --who <16 kHz wav> <words.json, written if missing> <out.json>
+if let i = CommandLine.arguments.firstIndex(of: "--who") {
+    let a = CommandLine.arguments, wav = URL(fileURLWithPath: a[i + 1]), saved = URL(fileURLWithPath: a[i + 2]), audio = try LongAudio(wav)
+    var words: [SpokenWord] = []
+    if let d = try? Data(contentsOf: saved), let j = try JSONSerialization.jsonObject(with: d) as? [[Any]] {
+        words = j.map { SpokenWord(text: $0[0] as! String, start: ($0[1] as! NSNumber).doubleValue, end: ($0[2] as! NSNumber).doubleValue) }
+    } else {
+        var at = 0
+        while at < audio.count {
+            let end = try audio.sectionEnd(from: at), o = Double(at) / 16000
+            words += try await FullModel.shared.words(try audio.read(at..<end), clean: true).map { SpokenWord(text: $0.text, start: $0.start + o, end: $0.end + o) }
+            at = end
+        }
+        try JSONSerialization.data(withJSONObject: words.map { [$0.text, $0.start, $0.end] as [Any] }).write(to: saved); FullModel.shared.shutDown()
+    }
+    let t = Date(), segments = try await VoicePrint.shared.diarize(wav).segments.map { (id: $0.speakerId, start: Double($0.startTimeSeconds), end: Double($0.endTimeSeconds)) }
+    let who = try await Speakers.assign(words, segments, audio)
+    print("\(words.count) words in \(Int(Date().timeIntervalSince(t))) s")
+    try JSONSerialization.data(withJSONObject: zip(words, who).map { [$0.text, $0.start, $0.end, $1] as [Any] }).write(to: URL(fileURLWithPath: a[i + 3])); exit(0)
+}
+// Test mode: what "Only allowed speakers" lets through, a line per quarter second.  Speechfield --gate-file <16 kHz wav> <allowed name> <out.txt>
+if let i = CommandLine.arguments.firstIndex(of: "--gate-file") {
+    let a = CommandLine.arguments, x = try FileTranscriber.samples(URL(fileURLWithPath: a[i + 1])), known = Voices.shared.known
+    var gate = VoiceGate(allowed: known.filter { $0.name == a[i + 2] }.flatMap(\.prints), others: a.contains("--alone") ? [] : known.filter { $0.name != a[i + 2] }.flatMap(\.prints)), out: [Float] = []
+    for s in stride(from: 0, to: x.count, by: 1600) { out += await gate.feed(Array(x[s..<min(s + 1600, x.count)]), finished: false) }
+    out += await gate.feed([], finished: true)
+    try stride(from: 0, to: min(x.count, out.count) - 4000, by: 4000).map { s in out[s..<(s + 4000)].contains { $0 != 0 } ? "1" : "0" }.joined(separator: "\n")
+        .write(toFile: a[i + 3], atomically: true, encoding: .utf8)
+    print("delay", gate.waited / Double(gate.released) / 16000); exit(0)
+}
+
+// Test mode: joins this Mac's voices with the shared file and lists them.  Speechfield --sync-voices [--forget|--allow|--leave-out <name>]
+if let i = CommandLine.arguments.firstIndex(of: "--sync-voices") {
+    let a = CommandLine.arguments, v = Voices.shared
+    guard ProcessInfo.processInfo.environment["SPRECHFELD_SHARED_PROFILES"] != nil else { print("set SPRECHFELD_SHARED_PROFILES"); exit(1) }
+    v.sync(); RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+    if a.count > i + 2, let k = v.known.first(where: { $0.name == a[i + 2] }) {
+        if a[i + 1] == "--forget" { v.remove(k.id) } else { v.allow(k.id, a[i + 1] == "--allow") }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+    }
+    print(v.problem ?? "ok", v.known.map { "\($0.name)\($0.isMe ? " (me)" : "") \($0.isAllowed ? "allowed" : "left out") \($0.prints.count)x" }); exit(0)
 }
 
 let app = NSApplication.shared

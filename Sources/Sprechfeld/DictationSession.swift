@@ -42,7 +42,7 @@ final class DictationSession: @unchecked Sendable {
         }
     }
 
-    func run(_ transcriber: LiveTranscriber, clean: Bool, useFull: Bool, allowed: [[Float]] = []) {
+    func run(_ transcriber: LiveTranscriber, clean: Bool, useFull: Bool, allowed: [[Float]] = [], others: [[Float]] = []) {
         writer.async {
             if let t = self.target { self.remember(t) } else if !self.discards {
                 // The microphone is already on while the field is looked up.
@@ -58,7 +58,7 @@ final class DictationSession: @unchecked Sendable {
         Task {
             var failure: Error?
             do {
-                try await transcriber.run(source: audio, clean: clean, useFull: useFull, allowed: allowed) { [weak self] u in
+                try await transcriber.run(source: audio, clean: clean, useFull: useFull, allowed: allowed, others: others) { [weak self] u in
                     self?.writer.async {
                         guard let self else { return }
                         self.outbox += u.commit; self.transcript += u.commit

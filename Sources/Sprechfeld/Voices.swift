@@ -7,42 +7,132 @@ struct Voice: Codable, Identifiable, Equatable {
     var print: [Float]
     var isMe = false
     var allowed: Bool?        // may dictate while “Only allowed speakers” is on
+    var more: [[Float]]?      // the same voice as other Macs and their microphones hear it
+    var changed: Date?        // the newest change wins
+    var removed: Bool?        // kept without the voice, so another Mac does not bring it back
     var isAllowed: Bool { allowed ?? isMe }
+    var prints: [[Float]] { [print] + (more ?? []) }
+    func similarity(_ v: [Float]) -> Float { prints.map { VoicePrint.similarity($0, v) }.max() ?? -1 }
 }
 
-/// The voices this Mac knows. Biometric data: a private local file, never synced.
+/// The voices this user's Macs know. Biometric data: a private local file, shared only through the user's own iCloud Drive.
 @MainActor final class Voices: ObservableObject {
     static let shared = Voices()
     @Published private(set) var known: [Voice] = []
+    @Published private(set) var problem: String?
+    @Published var syncs = UserDefaults.standard.object(forKey: "syncVoices") as? Bool ?? true { didSet { UserDefaults.standard.set(syncs, forKey: "syncVoices"); sync() } }
+    private var all: [Voice] = [] { didSet { show() } }
+    private func show() { known = all.filter { $0.removed != true }.sorted { $0.isMe != $1.isMe ? $0.isMe : $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
     private let file: URL = {
         if let p = ProcessInfo.processInfo.environment["SPRECHFELD_PROFILES"] { return URL(fileURLWithPath: p) }
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Speechfield/Voices.json")
     }()
     var me: Voice? { known.first(where: \.isMe) }
     var allowed: [Voice] { known.filter(\.isAllowed) }
-    func allow(_ id: UUID, _ on: Bool) { if let i = known.firstIndex(where: { $0.id == id }) { known[i].allowed = on; save() } }
+    var others: [Voice] { known.filter { !$0.isAllowed } }
+    func allow(_ id: UUID, _ on: Bool) { edit(id) { $0.allowed = on } }
 
-    private init() { if let d = try? Data(contentsOf: file) { known = (try? JSONDecoder().decode([Voice].self, from: d)) ?? [] } }
+    private init() { if let d = try? Data(contentsOf: file) { all = (try? JSONDecoder().decode([Voice].self, from: d)) ?? []; show() } }
 
     func learnMe(_ print: [Float]) {
-        if let i = known.firstIndex(where: \.isMe) { known[i].print = print } else { known.insert(Voice(name: "Me", print: print, isMe: true), at: 0) }
-        save()
+        if let me { edit(me.id) { $0.print = print; $0.more = nil } } else { all.insert(Voice(name: "Me", print: print, isMe: true, changed: .now), at: 0); save() }
     }
     /// Naming a voice that already has this name makes the existing profile broader.
     func learn(_ name: String, _ print: [Float], allowed: Bool? = nil) {
-        if let i = known.firstIndex(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
-            known[i].print = VoicePrint.mean([known[i].print, print]); if let allowed { known[i].allowed = allowed }
-        } else { known.append(Voice(name: name, print: print, allowed: allowed)) }
-        save()
+        if let v = known.first(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
+            edit(v.id) { $0.print = VoicePrint.mean([$0.print, print]); if let allowed { $0.allowed = allowed } }
+        } else { all.append(Voice(name: name, print: print, allowed: allowed, changed: .now)); save() }
     }
-    func rename(_ id: UUID, _ name: String) { if let i = known.firstIndex(where: { $0.id == id }), !name.isEmpty { known[i].name = name; save() } }
-    func remove(_ id: UUID) { known.removeAll { $0.id == id }; save() }
+    func rename(_ id: UUID, _ name: String) { if !name.isEmpty { edit(id) { $0.name = name } } }
+    func remove(_ id: UUID) { edit(id) { $0 = Voice(id: id, name: "", print: [], removed: true) } }
 
-    private func save() {
-        guard let d = try? JSONEncoder().encode(known) else { return }
+    private func edit(_ id: UUID, _ change: (inout Voice) -> Void) {
+        guard let i = all.firstIndex(where: { $0.id == id }) else { return }
+        change(&all[i]); all[i].changed = .now; save()
+    }
+    private func save() { store(); sync() }
+    private func store() {
+        guard let d = try? JSONEncoder().encode(all) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? d.write(to: file, options: .atomic)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    }
+
+    // MARK: Other Macs
+
+    private nonisolated static let disk = DispatchQueue(label: "sprechfeld.voices")
+    nonisolated static var cloud: URL? {
+        let e = ProcessInfo.processInfo.environment
+        if let p = e["SPRECHFELD_SHARED_PROFILES"] { return URL(fileURLWithPath: p) }
+        let d = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
+        return e["SPRECHFELD_PROFILES"] == nil && FileManager.default.fileExists(atPath: d.path) ? d.appendingPathComponent("Speechfield/Voices.json") : nil
+    }
+
+    /// Joins this Mac's voices with the shared ones, in both directions.
+    func sync() {
+        guard syncs, let url = Self.cloud else { problem = nil; return }
+        let mine = all
+        Self.disk.async {
+            let shared = Self.read(url), joined = shared.map { Self.merge(mine, $0) }
+            // A file that cannot be read is never overwritten.
+            let ok = joined.map { $0 == shared! || Self.write($0, url) } ?? false
+            DispatchQueue.main.async {
+                self.problem = ok ? nil : "The voices in iCloud Drive could not be opened."
+                guard self.syncs, let joined else { return }
+                let now = Self.merge(self.all, joined)
+                if now != self.all { self.all = now; self.store() }
+            }
+        }
+    }
+
+    /// Gives the same result on every Mac, whichever comes first.
+    nonisolated static func merge(_ a: [Voice], _ b: [Voice]) -> [Voice] {
+        func time(_ v: Voice) -> Date { v.changed ?? Date(timeIntervalSinceReferenceDate: 0) }
+        var list: [Voice] = []
+        for v in a + b {
+            if let i = list.firstIndex(where: { $0.id == v.id }) { if time(v) > time(list[i]) { list[i] = v } } else { list.append(v) }
+        }
+        list.sort { $0.id.uuidString < $1.id.uuidString }
+        // The same person saved on two Macs becomes one voice that knows both microphones.
+        for i in list.indices where list[i].removed != true {
+            for k in list.indices where k > i && list[k].removed != true
+                && (list[i].isMe && list[k].isMe || list[i].name.localizedCaseInsensitiveCompare(list[k].name) == .orderedSame) {
+                let x = list[i], y = list[k], at = max(time(x), time(y)).addingTimeInterval(1)
+                list[i].more = Array((x.prints + y.prints.filter { !x.prints.contains($0) }).dropFirst())
+                list[i].isMe = x.isMe || y.isMe
+                // Whoever was left out on one Mac stays left out.
+                list[i].allowed = x.allowed == false || y.allowed == false ? false : x.isAllowed || y.isAllowed ? true : nil
+                list[i].changed = at
+                list[k] = Voice(id: y.id, name: "", print: [], changed: at, removed: true)
+            }
+        }
+        return list
+    }
+
+    /// nil: unreadable; empty: no file yet. Folds in what two Macs wrote at the same time.
+    private nonisolated static func read(_ url: URL) -> [Voice]? {
+        // iCloud may have moved the file off this Mac; a coordinated read brings it back.
+        let placeholder = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).icloud")
+        guard FileManager.default.fileExists(atPath: url.path) || FileManager.default.fileExists(atPath: placeholder.path) else { return [] }
+        func voices(_ u: URL) -> [Voice]? { (try? Data(contentsOf: u)).flatMap { try? JSONDecoder().decode([Voice].self, from: $0) } }
+        var list: [Voice]?, e: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &e) { list = voices($0) }
+        if var l = list, let conflicts = NSFileVersion.unresolvedConflictVersionsOfItem(at: url), !conflicts.isEmpty {
+            for v in conflicts { l = merge(l, voices(v.url) ?? []) }
+            if write(l, url) { conflicts.forEach { $0.isResolved = true }; try? NSFileVersion.removeOtherVersionsOfItem(at: url) }
+            list = l
+        }
+        return list
+    }
+    private nonisolated static func write(_ list: [Voice], _ url: URL) -> Bool {
+        guard let d = try? JSONEncoder().encode(list) else { return false }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var ok = false, e: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &e) { u in
+            ok = (try? d.write(to: u, options: .atomic)) != nil
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: u.path)
+        }
+        return ok
     }
 }
 
@@ -84,7 +174,7 @@ struct Voice: Codable, Identifiable, Equatable {
                 let mean = VoicePrint.mean(v)
                 // Every part has to sound like the same person.
                 guard v.allSatisfy({ VoicePrint.similarity($0, mean) > 0.6 }) else { problem = "Something else was audible. Please try again in a quiet moment."; return }
-                if let person { Voices.shared.learn(person, mean, allowed: true) } else { Voices.shared.learnMe(mean) }
+                if let person { Voices.shared.learn(person, mean, allowed: Voices.shared.allowed.isEmpty ? true : nil) } else { Voices.shared.learnMe(mean) }
             } catch { problem = error.localizedDescription }
         }
     }
@@ -136,11 +226,15 @@ struct VoicesView: View {
             if voices.known.isEmpty {
                 Text("Voices you save appear here").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                Text("Allowed to dictate").fontWeight(.semibold)
+                HStack {
+                    Text("Allowed to dictate").fontWeight(.semibold)
+                    Spacer()
+                    Toggle("Only allowed speakers", isOn: $c.onlyAllowed).toggleStyle(.switch).controlSize(.mini).disabled(voices.allowed.isEmpty)
+                }
                 ScrollView {
                     ForEach(voices.known) { v in
                         HStack {
-                            Toggle("Allow \(v.name) to dictate", isOn: Binding(get: { v.isAllowed }, set: { voices.allow(v.id, $0) })).labelsHidden().toggleStyle(.checkbox)
+                            Toggle("Allow \(v.name) to dictate", isOn: Binding(get: { v.isAllowed }, set: { voices.allow(v.id, $0); if !$0, !voices.allowed.isEmpty { c.onlyAllowed = true } })).labelsHidden().toggleStyle(.checkbox)
                             Image(systemName: v.isMe ? "person.crop.circle.fill" : "person.crop.circle").foregroundStyle(.secondary)
                             TextField("Name", text: Binding(get: { v.name }, set: { voices.rename(v.id, $0) })).textFieldStyle(.plain)
                             Button { voices.remove(v.id) } label: { Image(systemName: "trash") }.buttonStyle(.borderless).accessibilityLabel("Forget \(v.name)")
@@ -152,7 +246,9 @@ struct VoicesView: View {
                 TextField("Name of another person", text: $newcomer).textFieldStyle(.roundedBorder).onSubmit(add)
                 Button("Record voice", action: add).disabled(c.dictating || enrollment.seconds != nil || newcomer.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            Text("Voice profiles stay on this Mac. Ask friends before you save theirs.").font(.caption).foregroundStyle(.secondary)
+            Toggle("Sync voices with my other Macs", isOn: $voices.syncs)
+            Text(voices.problem ?? (voices.syncs && Voices.cloud == nil ? "Turn on iCloud Drive to sync." : (voices.syncs ? "They go through your own iCloud Drive." : "They stay on this Mac.") + " Ask friends before you save theirs."))
+                .font(.caption).foregroundStyle(.secondary)
         }
         .padding(18).frame(minWidth: 480, minHeight: 400).onDisappear { enrollment.cancel() }
     }

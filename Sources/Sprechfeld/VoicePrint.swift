@@ -34,7 +34,16 @@ actor VoicePrint {
         try await ready().embedSpans(audioSource: ArrayAudioSampleSource(samples: audio), spans: spans).map(Self.unit)
     }
 
-    func diarize(_ file: URL) async throws -> DiarizationResult { try await ready().process(file) }
+    /// Looks twice as often as usual and keeps short answers, so quiet or brief speakers are not taken for someone else.
+    func diarize(_ file: URL) async throws -> DiarizationResult {
+        _ = try await ready()
+        var c = OfflineDiarizerConfig()
+        c.segmentation.stepRatio = 0.1; c.segmentation.batchSize = 8
+        c.embedding.minActiveRatio = 0.05; c.embedding.minSegmentDurationSeconds = 0.2
+        c.zeroVoteReembed.enabled = true
+        let m = OfflineDiarizerManager(config: c); m.initialize(models: try await loading!.value)
+        return try await m.process(file)
+    }
 
     static func unit(_ v: [Float]) -> [Float] {
         let n = v.reduce(0) { $0 + $1 * $1 }.squareRoot()

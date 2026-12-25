@@ -123,7 +123,7 @@ import SwiftUI
 
     func refresh() {
         microphones = InputDevice.all
-        Vocabulary.shared.reload()
+        Vocabulary.shared.reload(); Voices.shared.sync()
         needsAccessibility = !AXIsProcessTrusted()
         needsMicrophone = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
         readyMicrophone()
@@ -187,7 +187,7 @@ import SwiftUI
         // Return first completes the text, then sends it.
         let key = ReturnKey { [weak s] flags in s?.returnPressed(held: true, flags) }
         if key.start() { returnKey = key }
-        s.run(transcriber, clean: clean, useFull: useFull, allowed: onlyAllowed ? Voices.shared.allowed.map(\.print) : [])
+        s.run(transcriber, clean: clean, useFull: useFull, allowed: onlyAllowed ? Voices.shared.allowed.flatMap(\.prints) : [], others: Voices.shared.others.flatMap(\.prints))
         DispatchQueue.main.async { self.refresh() }
     }
 
@@ -202,7 +202,7 @@ import SwiftUI
     static func comeForward() { NSApp.activate(ignoringOtherApps: true) }
 
     private var windows: [String: NSWindow] = [:]
-    func showVoices() { show("Voices", VoicesView(c: self)) }
+    func showVoices() { Voices.shared.sync(); show("Voices", VoicesView(c: self)) }
     func showHistory() { show("History", HistoryView()) }
     func showVocabulary() { Vocabulary.shared.reload(); show("Vocabulary", VocabularyView()) }
     private func show<V: View>(_ title: String, _ view: V) {
