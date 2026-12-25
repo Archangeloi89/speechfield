@@ -37,7 +37,8 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
     if let v = ProcessInfo.processInfo.environment["SPRECHFELD_VOCABULARY"] { Vocabulary.shared.apply(Vocabulary.parse(try String(contentsOfFile: v, encoding: .utf8))) }
     if target == nil { session.discardOutput() }
     session.run(LiveTranscriber(), clean: true, useFull: !args.contains("--nano"),
-                allowed: myVoice, others: Voices.shared.others.flatMap(\.prints))
+                allowed: myVoice, others: Voices.shared.others.flatMap(\.prints),
+                language: args.firstIndex(of: "--language").map { args[$0 + 1] }, playing: args.contains("--playing"))
     if let m = args.firstIndex(of: "--move"), let pid = pid_t(args[m + 1]) {
         DispatchQueue.global().asyncAfter(deadline: .now() + 7) {
             if case .field(let f) = FieldTarget.current(pid: pid) { print("move: \(session.move(to: f)), again: \(session.move(to: f))") } else { print("move: no field") }
@@ -199,18 +200,19 @@ if let i = CommandLine.arguments.firstIndex(of: "--gate") {
     }
     exit(0)
 }
-// Test mode: both models on the same recordings, as tab-separated lines.  Speechfield --compare <file with one path per line>
+// Test mode: both models on the same recordings, as tab-separated lines.  Speechfield --compare <file with a path per line, optionally a tab and a language>
 if let i = CommandLine.arguments.firstIndex(of: "--compare") {
     setvbuf(stdout, nil, _IOLBF, 0)
     let live = LiveTranscriber(), nano = CoherePipeline(), models = try await live.load()
     try await FullModel.shared.load()
-    for (k, path) in try String(contentsOfFile: CommandLine.arguments[i + 1], encoding: .utf8).split(separator: "\n").map(String.init).enumerated() {
+    for (k, line) in try String(contentsOfFile: CommandLine.arguments[i + 1], encoding: .utf8).split(separator: "\n").map(String.init).enumerated() {
+        let parts = line.components(separatedBy: "\t"), path = parts[0], language = parts.count > 1 ? parts[1] : nil
         let a = try FileTranscriber.samples(URL(fileURLWithPath: path)), length = String(format: "%.2f", Double(a.count) / 16000)
         for full in k % 2 == 0 ? [true, false] : [false, true] {
             let t = Date()
-            let text = full ? try await FullModel.shared.transcribe(a, language: nil, clean: true)
-                : try await nano.transcribe(audio: a, models: models, language: nil, transcriptMode: .clean).text
-            print([full ? "gpu" : "nano", length, String(format: "%.3f", Date().timeIntervalSince(t)), path, text.replacingOccurrences(of: "\n", with: " ")].joined(separator: "\t"))
+            let text = full ? try await FullModel.shared.transcribe(a, language: language, clean: true)
+                : try await nano.transcribe(audio: a, models: models, language: language.flatMap(CohereAsrConfig.Language.init(rawValue:)), transcriptMode: .clean).text
+            print([full ? "gpu" : "nano", length, String(format: "%.3f", Date().timeIntervalSince(t)), path, language ?? "auto", text.replacingOccurrences(of: "\n", with: " ")].joined(separator: "\t"))
         }
     }
     FullModel.shared.shutDown(); exit(0)
@@ -393,6 +395,15 @@ if let i = CommandLine.arguments.firstIndex(of: "--gate-file") {
     print("delay", gate.waited / Double(gate.released) / 16000); exit(0)
 }
 
+// Test mode: how much of each recording, dictated one after the other while something plays, is kept.  Speechfield --remnants <16 kHz wav>...
+if let i = CommandLine.arguments.firstIndex(of: "--remnants") {
+    for f in CommandLine.arguments[(i + 1)...] {
+        var r = Remnants(microphone: "test"), kept = 0; let x = try FileTranscriber.samples(URL(fileURLWithPath: f))
+        for s in stride(from: 0, to: x.count, by: 1600) { kept += r.feed(Array(x[s..<min(s + 1600, x.count)]), playing: true, finished: s + 1600 >= x.count).filter { $0 != 0 }.count }
+        print((f as NSString).lastPathComponent, String(format: "%.1f of %.1f s kept", Double(kept) / 16000, Double(x.count) / 16000))
+    }
+    exit(0)
+}
 // Test mode: joins this Mac's voices with the shared file and lists them.  Speechfield --sync-voices [--forget|--allow|--leave-out <name>]
 if let i = CommandLine.arguments.firstIndex(of: "--sync-voices") {
     let a = CommandLine.arguments, v = Voices.shared

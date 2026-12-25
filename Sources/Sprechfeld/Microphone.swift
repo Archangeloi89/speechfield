@@ -68,7 +68,9 @@ final class Microphone {
         ready = nil
         // Pressed before the set-up was done: speech matters more than the sound cancelling.
         if preparing != nil { setup.cancels = false }
-        try open(setup); check()
+        // A Mac on which the sound cancelling does not start still has to hear every word.
+        do { try open(setup) } catch where setup.cancels { setup.cancels = false; try open(setup) }
+        check()
     }
 
     private func open(_ setup: Setup) throws {

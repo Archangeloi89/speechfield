@@ -193,8 +193,9 @@ struct VoicesView: View {
             if let s = enrollment.seconds {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(enrollment.person.map { "\($0), please read this aloud in your normal voice" } ?? "Read this aloud in your normal voice").fontWeight(.semibold)
-                    Text("Heute ist ein guter Tag, um etwas Neues auszuprobieren. I often switch between German and English, manchmal mitten im Satz. Der Zug fährt um halb acht, and I still need to pack my bag. Danach trinke ich einen Kaffee und schreibe die ersten Zeilen.")
+                    Text(Languages.reading(c.languages))
                         .font(.title3).fixedSize(horizontal: false, vertical: true)
+                    Text("Or simply talk, in any language.").font(.caption).foregroundStyle(.secondary)
                     HStack { ProgressView(value: min(s, Enrollment.goal), total: Enrollment.goal); Button("Cancel") { enrollment.cancel() } }
                 }
             } else {

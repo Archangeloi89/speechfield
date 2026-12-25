@@ -35,7 +35,8 @@ actor LiveTranscriber {
     struct Update { let commit: String; let tentative: String; var complete = false }
 
     /// Runs until `source` is finished and drained.
-    func run(source: AudioBuffer16k, clean: Bool, useFull: Bool, allowed: [[Float]], others: [[Float]] = [],
+    func run(source: AudioBuffer16k, clean: Bool, useFull: Bool, allowed: [[Float]], others: [[Float]] = [], language: String? = nil,
+             playing: Bool? = false, microphone: String = "",
              onUpdate: @escaping @Sendable (Update) -> Void) async throws {
         let useFull = useFull && FullModel.isInstalled      // Nano takes over while the GPU model downloads
         if useFull { Task { try? await FullModel.shared.load() } }
@@ -52,16 +53,17 @@ actor LiveTranscriber {
                 try await Task.sleep(for: .milliseconds(50)); waited += 50
             }
             if useFull, FullModel.shared.isAvailable,
-               let t = try? await FullModel.shared.transcribe(audio, language: nil, clean: clean) {
+               let t = try? await FullModel.shared.transcribe(audio, language: language, clean: clean) {
                 fullPasses += 1; return t
             }
             nanoPasses += 1
             return try await pipeline.transcribe(
-                audio: audio, models: try await load(), language: nil,
+                audio: audio, models: try await load(), language: language.flatMap(CohereAsrConfig.Language.init(rawValue:)),
                 transcriptMode: clean ? .clean : .verbatim).text
         }
         fullPasses = 0; nanoPasses = 0; restedSeconds = 0; rescues = 0
         var gate = allowed.isEmpty ? nil : VoiceGate(allowed: allowed, others: others)
+        var remnants = Remnants(microphone: microphone), sounds = playing ?? false, asked = Date.distantPast
         // The Neural Engine is about twice as fast, so it may look more often.
         let rate = 16000, step = useFull ? rate * 2 / 5 : rate / 4
         var committer = WordCommitter()
@@ -79,6 +81,10 @@ actor LiveTranscriber {
         while true {
             var (fresh, finished, wanted) = source.take()
             if wanted { flush = true }
+            if playing != false {
+                if playing == nil, Date() > asked { sounds = Playback.isOn; asked = Date() + 0.5 }
+                fresh = remnants.feed(fresh, playing: sounds, finished: finished || flush)
+            }
             if gate != nil { fresh = await gate!.feed(fresh, finished: finished || flush) }
             // Nothing new to read in a pause: the models rest until something is audible again.
             let audible = ear.hears(fresh)

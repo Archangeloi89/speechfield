@@ -42,7 +42,7 @@ final class DictationSession: @unchecked Sendable {
         }
     }
 
-    func run(_ transcriber: LiveTranscriber, clean: Bool, useFull: Bool, allowed: [[Float]] = [], others: [[Float]] = []) {
+    func run(_ transcriber: LiveTranscriber, clean: Bool, useFull: Bool, allowed: [[Float]] = [], others: [[Float]] = [], language: String? = nil, playing: Bool? = false, microphone: String = "") {
         writer.async {
             if let t = self.target { self.remember(t) } else if !self.discards {
                 // The microphone is already on while the field is looked up.
@@ -58,7 +58,7 @@ final class DictationSession: @unchecked Sendable {
         Task {
             var failure: Error?
             do {
-                try await transcriber.run(source: audio, clean: clean, useFull: useFull, allowed: allowed, others: others) { [weak self] u in
+                try await transcriber.run(source: audio, clean: clean, useFull: useFull, allowed: allowed, others: others, language: language, playing: playing, microphone: microphone) { [weak self] u in
                     self?.writer.async {
                         guard let self else { return }
                         self.outbox += u.commit; self.transcript += u.commit
@@ -107,8 +107,9 @@ final class DictationSession: @unchecked Sendable {
         if target == nil, !discards, case .field(let f) = FieldTarget.current(pid: Date().timeIntervalSince(startTime) < 3 ? startApp : nil) { target = f; state.target = f.appName; remember(f) }
         // Some apps need a few seconds to reveal their field. Until then the pill only says that it listens.
         if state.searching, target != nil || Date().timeIntervalSince(startTime) > 5 { state.searching = false }
-        deliver()
-        if wasSent() { return finishSent() }
+        let away = isAway()
+        if !away { deliver() }
+        if away ? goneFor >= 40 : wasSent() { return finishSent() }
         writer.asyncAfter(deadline: .now() + .milliseconds(150)) { self.pump() }
     }
 
@@ -137,6 +138,24 @@ final class DictationSession: @unchecked Sendable {
         log?(String(format: "Return passed on after %.2f s", Date().timeIntervalSince(since)))
     }
     private var written = "", lastSeen = "", ticks = 0, goneFor = 0      // writer queue
+
+    /// While a menu or a dialog is open, many web pages hide everything behind it, so the field is gone for other apps
+    /// and later comes back as a new one. The words wait meanwhile. True: no field to write into at the moment.
+    private func isAway() -> Bool {
+        guard let old = target, !old.stillExists, NSRunningApplication(processIdentifier: old.pid)?.isTerminated == false else { return false }
+        if FieldTarget.isInMenu(old.pid) { goneFor = 0; return true }
+        if returned != nil { return false }       // Return was pressed: wasSent() decides
+        goneFor += 1
+        guard case .field(let f) = FieldTarget.current(pid: old.pid) else { return true }       // six seconds, then it was sent
+        let mine = Set(Learner.words(written).suffix(40)), now = f.text ?? ""
+        guard mine.isEmpty || mine.intersection(Learner.words(now)).count * 4 >= mine.count else {
+            // An empty field without our words: the message is on its way.
+            if goneFor >= 6 { goneFor = 40 }
+            return true
+        }
+        target = f; field = f; goneFor = 0; log?("the field came back")
+        return false
+    }
 
     /// The message was sent or the field emptied, so there is nothing left to dictate into.
     /// True once the dictated words have disappeared from the field, in two looks in a row.

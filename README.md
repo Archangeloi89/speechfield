@@ -25,7 +25,7 @@ Speech is recognized on your Mac. There is no account, no subscription and no cl
 - **Stays in its field.** The text goes where you started, not to whichever window is in front. A thin frame shows the field.
 - **Starts at once.** The microphone is ready before you press the key, so the first word is not lost.
 - **Two models.** The Neural Engine for speed and low power, and an optional one on the GPU for the best accuracy.
-- **14 languages**, detected as you speak. German and English can even share a sentence.
+- **14 languages, freely mixed.** Slip a word or half a sentence from another language into any sentence and keep talking. There is nothing to switch.
 - **Learns your words.** Correct a name once, and it is spelled that way from then on.
 - **Only allowed speakers.** Save your voice, and other people in the room are left out.
 - **Recordings to text**, one file or a whole folder, with speakers and times.
@@ -42,9 +42,10 @@ Speech is recognized on your Mac. There is no account, no subscription and no cl
 
 - **Start and stop** with the same shortcut. Click into another field and press it there, and the dictation moves along.
 - **Return** waits for the last word and its full stop, then sends the message or begins the new line.
+- **Menus don’t interrupt.** While a menu or dialog covers the field, your words wait and then go on in the same place.
 - **Nothing is lost.** If a field cannot take text in the background, the words wait until you click back into it. Every dictation is also in the searchable **History**.
 - **Skip “um” and repeats** gives you clean sentences. Turn it off for a word-for-word record.
-- **Reduce noise and echo** removes background noise and whatever your Mac is playing.
+- **Reduce noise and echo** reduces background noise and what your Mac is playing through its sound output, without pausing it. Now and then a few words of a video can still slip in, above all at the start.
 
 Speechfield never writes into password fields.
 
@@ -66,7 +67,11 @@ Choose **Transcribe recordings…** and pick files or a folder. Each recording g
 
 Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish and Vietnamese.
 
+**Mix them as you like**, even within a sentence: “Ich habe gestern den Branch gemerged, please check the logs, danach machen wir Feierabend.” Speechfield hears which language each word belongs to, with nothing to set. The Neural Engine already does this well, the GPU model better still.
+
 German and English are tested in daily use. The other languages come with the models; French, Spanish, Arabic, Chinese, Japanese, Korean and Vietnamese had a short check.
+
+Choose what **you speak** in the panel. With one language, short sentences are recognized more reliably, and words from other languages still work. With several, or with **Any**, the language is detected as you speak.
 
 | Used for | Model | Download |
 | :-- | :-- | --: |

@@ -98,6 +98,19 @@ final class FieldTarget {
         return r != .invalidUIElement && NSRunningApplication(processIdentifier: pid)?.isTerminated == false
     }
 
+    /// Whether the cursor of that app is in a menu or a dialog right now.
+    static func isInMenu(_ pid: pid_t) -> Bool {
+        var e = focused(in: pid)
+        for _ in 0..<12 {
+            guard let x = e else { return false }
+            if [kAXMenuRole, kAXMenuItemRole, kAXListRole, kAXPopoverRole, kAXSheetRole].contains(value(x, kAXRoleAttribute) as? String ?? "")
+                || ["AXApplicationDialog", "AXApplicationAlertDialog", kAXDialogSubrole].contains(value(x, kAXSubroleAttribute) as? String ?? "") { return true }
+            guard let p = value(x, kAXParentAttribute), CFGetTypeID(p) == AXUIElementGetTypeID() else { return false }
+            e = (p as! AXUIElement)
+        }
+        return false
+    }
+
     var isFocusedInItsApp: Bool {
         guard let f = Self.focused(in: pid) else { return false }
         if isPage { return !Self.textRoles.contains(Self.value(f, kAXRoleAttribute) as? String ?? "") && Self.page(in: pid).map { CFEqual($0, element) } ?? false }
@@ -120,6 +133,19 @@ final class FieldTarget {
 
     /// False means nothing was written and the text should wait for the user's return.
     func insert(_ s: String) -> Bool {
+        // A browser whose window is out of sight may take a word and show it only later. Then it must not be written twice.
+        if let u = unsure, isFrontmost, !changed(from: u.before, by: u.word) { unsure = nil }
+        if let u = unsure, let now = text, now != u.before, now.contains(u.word) { arrived = u.word; unsure = nil; backgroundBlocked = false; prefersTyping = true }
+        guard !arrived.isEmpty else { return write(s) }
+        let all = s.drop { $0 == " " }
+        guard all.hasPrefix(arrived) else { arrived = ""; return write(s) }
+        let rest = String(all.dropFirst(arrived.count))
+        guard rest.isEmpty || write(rest) else { return false }
+        arrived = ""; return true
+    }
+    private var unsure: (before: String, word: String)?, arrived = ""
+
+    private func write(_ s: String) -> Bool {
         if isFrontmost {
             if isFocusedInItsApp { type(s); lastMethod = "typed"; return true }
             return !backgroundBlocked && insertThroughAccessibility(s)
@@ -130,8 +156,9 @@ final class FieldTarget {
         // and the result must be visible, otherwise it is never tried again.
         guard isFocusedInItsApp else { return false }
         if isPage, BackgroundFocus.with(element, pid: pid, { type(s) }) { lastMethod = "typed in background"; return true }
-        if let before = text, BackgroundFocus.with(element, pid: pid, { type(s) }), changed(from: before, by: s) {
-            lastMethod = "typed in background"; prefersTyping = true; return true
+        if let before = text, BackgroundFocus.with(element, pid: pid, { type(s) }) {
+            if changed(from: before, by: s) { lastMethod = "typed in background"; prefersTyping = true; return true }
+            unsure = (before, arrived + s.drop { arrived.isEmpty && $0 == " " })
         }
         backgroundBlocked = true
         return false

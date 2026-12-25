@@ -14,6 +14,8 @@ import SwiftUI
     @Published private(set) var needsMicrophone = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
     /// The GPU model. Choosing it downloads it if needed; the Neural Engine does the work until it is there.
     @Published var useFull: Bool { didSet { prefs.set(useFull, forKey: "useFull"); if useFull { warmUp() } else { FullModel.shared.unloadIfIdle(for: 0) } } }
+    /// Empty: any language.
+    @Published var languages: Set<String> { didSet { prefs.set(Languages.sorted(languages), forKey: "languages") } }
     @Published var onlyAllowed: Bool { didSet { prefs.set(onlyAllowed, forKey: "onlyMe"); if onlyAllowed { Task { try? await VoicePrint.shared.load() } } } }
     @Published var cancelsPlayback: Bool { didSet { prefs.set(cancelsPlayback, forKey: "cancelsPlayback"); readyMicrophone() } }
     @Published var clean: Bool { didSet { prefs.set(clean, forKey: "clean") } }
@@ -42,6 +44,7 @@ import SwiftUI
         // New installations begin with the Neural Engine. Where the GPU model is already in use, it stays.
         let full = prefs.object(forKey: "useFull") as? Bool ?? Models.isInstalled("full")
         useFull = full; prefs.set(full, forKey: "useFull")
+        languages = Set(prefs.stringArray(forKey: "languages") ?? []).intersection(Languages.all)
         onlyAllowed = prefs.bool(forKey: "onlyMe")
         cancelsPlayback = prefs.object(forKey: "cancelsPlayback") as? Bool ?? true
         clean = prefs.object(forKey: "clean") as? Bool ?? true
@@ -187,7 +190,9 @@ import SwiftUI
         // Return first completes the text, then sends it.
         let key = ReturnKey { [weak s] flags in s?.returnPressed(held: true, flags) }
         if key.start() { returnKey = key }
-        s.run(transcriber, clean: clean, useFull: useFull, allowed: onlyAllowed ? Voices.shared.allowed.flatMap(\.prints) : [], others: Voices.shared.others.flatMap(\.prints))
+        s.run(transcriber, clean: clean, useFull: useFull, allowed: onlyAllowed ? Voices.shared.allowed.flatMap(\.prints) : [], others: Voices.shared.others.flatMap(\.prints),
+              language: languages.count == 1 ? languages.first : nil, playing: cancelsPlayback ? nil : false,
+              microphone: microphoneUID.isEmpty ? "\(InputDevice.standard(input: true))" : microphoneUID)
         DispatchQueue.main.async { self.refresh() }
     }
 

@@ -60,9 +60,18 @@ struct PanelView: View {
                         }
                     }
                 }
+                row("I speak") {
+                    Menu(Languages.summary(c.languages)) {
+                        Toggle("Any language", isOn: Binding(get: { c.languages.isEmpty }, set: { if $0 { c.languages = [] } }))
+                        Divider()
+                        ForEach(Languages.sorted(Set(Languages.all)), id: \.self) { l in
+                            Toggle(Languages.name(l), isOn: Binding(get: { c.languages.contains(l) }, set: { if $0 { c.languages.insert(l) } else { c.languages.remove(l) } }))
+                        }
+                    }
+                }.help("With one language, short sentences are recognized more reliably. With several, Speechfield detects the language as you speak.")
                 row("Reduce noise and echo") {
                     Toggle("Reduce noise and echo", isOn: $c.cancelsPlayback).toggleStyle(.switch).controlSize(.mini).tint(tint)
-                }.help("Removes noise and whatever this Mac is playing. Adds no delay.")
+                }.help("Reduces noise and what this Mac is playing through its sound output.")
                 row("Only allowed speakers") {
                     Toggle("Only allowed speakers", isOn: Binding(get: { c.onlyAllowed && !voices.allowed.isEmpty }, set: { on in
                         c.onlyAllowed = on
@@ -136,7 +145,7 @@ struct PanelView: View {
     private func after(_ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: f) }
 
     private func row<V: View>(_ title: String, @ViewBuilder _ control: () -> V) -> some View {
-        HStack { Text(title); Spacer(minLength: 12); control().labelsHidden().fixedSize(horizontal: false, vertical: true).frame(maxWidth: 170, alignment: .trailing) }
+        HStack { Text(title).fixedSize().layoutPriority(1); Spacer(minLength: 12); control().labelsHidden().fixedSize(horizontal: false, vertical: true).frame(maxWidth: 170, alignment: .trailing) }
     }
 
     private func tool(_ title: String, _ icon: String, _ f: @escaping () -> Void) -> some View {
