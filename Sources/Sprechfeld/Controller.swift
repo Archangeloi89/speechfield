@@ -179,6 +179,7 @@ import SwiftUI
                 guard let self, self.session === s else { return }
                 self.microphone.stop(); self.levelTimer?.invalidate(); self.session = nil; self.dictating = false
                 self.outline.follow(nil)
+                if error == nil, !text.isEmpty { Thanks.shared.dictated() }
                 self.returnKey?.stop(); self.returnKey = nil
                 if let error = error as? DictationSession.PasswordField { self.overlay.notice(error.localizedDescription) }
                 else if let error { self.overlay.notice("Dictation stopped: \(error.localizedDescription)", seconds: 8) } else { self.overlay.close() }

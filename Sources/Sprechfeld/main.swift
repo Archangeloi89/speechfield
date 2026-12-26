@@ -73,6 +73,24 @@ if let i = CommandLine.arguments.firstIndex(of: "--learn-from") {
     exit(0)
 }
 
+// Test mode: when the question for support comes, day by day.  Speechfield --thanks
+if CommandLine.arguments.contains("--thanks") {
+    let start = Date(), suite = "sprechfeld-thanks-test"
+    func run(_ name: String, uses: Int = 20, quiet: Bool = true, _ answer: (Thanks, Date) -> Void) {
+        let p = UserDefaults(suiteName: suite)!; p.removePersistentDomain(forName: suite)
+        let t = Thanks(p); var days: [Int] = []
+        for _ in 0..<uses { t.dictated(now: start) }
+        for d in 0..<1500 { let now = start + Double(d) * 86_400 + 60; t.panelOpens(quiet: quiet, now: now); if t.isShown { days.append(d); answer(t, now) } }
+        print(name, days); p.removePersistentDomain(forName: suite)
+    }
+    run("later:") { $0.later(now: $1) }
+    run("unanswered:") { _, _ in }
+    run("never:") { t, _ in t.never() }
+    run("supported:") { $0.support(now: $1, open: false) }
+    run("hardly used:", uses: 19) { _, _ in }
+    run("busy panel:", quiet: false) { _, _ in }
+    exit(0)
+}
 // Test mode: Speechfield --read-words <file with an AI's answer>
 if let i = CommandLine.arguments.firstIndex(of: "--read-words") {
     Vocabulary.shared.reload(); RunLoop.main.run(until: Date().addingTimeInterval(0.3))

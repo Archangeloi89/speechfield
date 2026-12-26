@@ -37,6 +37,7 @@ import SwiftUI
         if e?.type == .rightMouseUp || e?.modifierFlags.contains(.control) == true { return showMenu() }
         guard let b = item.button else { return }
         if popover.isShown { popover.performClose(nil) } else {
+            Thanks.shared.panelOpens(quiet: !controller.dictating && !controller.needsAccessibility && !controller.needsMicrophone && Updater.shared.available == nil && Recordings.shared.progress == nil)
             popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
             clickAway.start(icon: { [weak b] in b?.window?.frame }) { [weak self] in self?.popover.close() }
@@ -85,6 +86,7 @@ import SwiftUI
         add("Voices…", "person.wave.2") { c.showVoices() }
         add("Vocabulary…", "character.book.closed") { c.showVocabulary() }
         menu.addItem(.separator())
+        add("Support my work…", "heart") { Thanks.shared.support() }
         add("Quit Speechfield") { NSApp.terminate(nil) }
         item.menu = menu; item.button?.performClick(nil); item.menu = nil
     }

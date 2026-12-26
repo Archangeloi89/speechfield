@@ -7,6 +7,7 @@ struct PanelView: View {
     @ObservedObject var c: Controller
     @ObservedObject private var voices = Voices.shared
     @ObservedObject private var recordings = Recordings.shared
+    @ObservedObject private var thanks = Thanks.shared
     var close: () -> Void
     @Environment(\.colorScheme) private var scheme
     private var tint: Color { scheme == .dark ? Color(red: 0.20, green: 0.56, blue: 0.56) : Color(red: 0.10, green: 0.42, blue: 0.43) }
@@ -107,6 +108,7 @@ struct PanelView: View {
                     Button { recordings.stop() } label: { Image(systemName: "stop.circle") }.help("Stop transcribing").accessibilityLabel("Stop transcribing")
                 }
                 Spacer()
+                Button { close(); thanks.support() } label: { Image(systemName: "heart") }.help("Support my work").accessibilityLabel("Support my work")
                 Menu {
                     Section("Shortcuts") {
                         Menu(c.shortcut.name) {
@@ -128,6 +130,7 @@ struct PanelView: View {
                 } label: { Image(systemName: "gearshape") }
                     .menuIndicator(.hidden).fixedSize().accessibilityLabel("More")
             }.buttonStyle(.borderless).menuStyle(.borderlessButton)
+            if thanks.isShown { ThanksCard(close: close) }
         }
         .padding(16).frame(width: 320)
     }
