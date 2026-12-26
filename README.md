@@ -6,7 +6,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Archangeloi89/speechfield/releases/latest"><b>Download</b></a>
+  <a href="https://speechfield.app"><b>speechfield.app</b></a>
+  &nbsp;·&nbsp; <a href="https://github.com/Archangeloi89/speechfield/releases/latest"><b>Download</b></a>
   &nbsp;·&nbsp; <a href="#install">Install</a>
   &nbsp;·&nbsp; <a href="#languages-and-models">Languages and models</a>
   &nbsp;·&nbsp; <a href="#private-by-design">Privacy</a>
