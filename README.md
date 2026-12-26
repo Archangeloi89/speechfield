@@ -128,7 +128,7 @@ Speechfield is signed with a Developer ID and notarized by Apple. It opens at lo
 
 - **Start and stop** with the same shortcut. Click into another field and press it there, and the dictation moves along.
 - **Return** waits for the last word and its full stop, then sends the message or begins the new line.
-- **Menus don’t interrupt.** While a menu or dialog covers the field, your words wait and then go on in the same place.
+- **Nothing interrupts you.** When a menu, a picture or another page takes the field away, Speechfield keeps listening. Your words wait and go on in the same place, or in another field: click into it and press the shortcut.
 - **Nothing is lost.** If a field cannot take text in the background, the words wait until you click back into it. Every dictation is also in the searchable **History**.
 - **Skip “um” and repeats** gives you clean sentences. Turn it off for a word-for-word record.
 - **Reduce noise and echo** is on from the start. It takes out background noise and whatever your Mac is playing, even through the speakers, and nothing has to be paused. Your first dictation shows Speechfield how loud you are; until then, a few words of a video can slip in. For music from another device, turn on **Only allowed voices**.
