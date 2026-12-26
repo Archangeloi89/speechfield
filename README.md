@@ -56,12 +56,13 @@ Speechfield is dictation that runs entirely on your Mac. Click into a text field
   </tr>
 </table>
 
-## Side by side
-
+<a id="side-by-side"></a>
 <p align="center">
   <picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/compare-phone-dark.webp">
+    <source media="(max-width: 600px)" srcset="docs/assets/compare-phone-light.webp">
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/compare-dark.webp">
-    <img src="docs/assets/compare-light.webp" width="100%" alt="A table with three columns: Speechfield, Apple’s Dictation, and the best of five others. Stays in your text field: only Speechfield has a tick. The music can stay on: Speechfield yes; Apple’s Dictation goes silent, others pause or mute it. Listens only to you: Speechfield yes, Apple no, one of five partly. Mixes languages in a sentence: Speechfield in 14 languages; with Apple you switch by hand; two of five. Never leaves your Mac: Speechfield always, Apple in most languages, three of five as an option. Transcribes recordings: Speechfield yes, and who said what; Apple no; three of five. Free: Speechfield yes, Apple yes, others with limits. Writes the email for you: Speechfield no, that’s a job for your own AI; Apple no; the five others yes, mostly in the cloud. On your phone, too: Speechfield no, maybe one day; Apple yes, mostly on the phone itself; the five others yes, mostly in the cloud.">
+    <img src="docs/assets/compare-light.webp" width="100%" alt="Side by side. A table with three columns: Speechfield, Apple’s Dictation, and the best of five others. Stays in your text field: only Speechfield has a tick. The music can stay on: Speechfield yes; Apple’s Dictation goes silent, others pause or mute it. Listens only to you: Speechfield yes, Apple no, one of five partly. Mixes languages in a sentence: Speechfield in 14 languages; with Apple you switch by hand; two of five. Never leaves your Mac: Speechfield always, Apple in most languages, three of five as an option. Transcribes recordings: Speechfield yes, and who said what; Apple no; three of five. Free: Speechfield yes, Apple yes, others with limits. Writes the email for you: Speechfield no, that’s a job for your own AI; Apple no; the five others yes, mostly in the cloud. On your phone, too: Speechfield no, maybe one day; Apple yes, mostly on the phone itself; the five others yes, mostly in the cloud.">
   </picture>
 </p>
 
@@ -84,6 +85,8 @@ From the makers’ own pages and my own tests, December 2026. If something has c
 - **Apple’s Dictation:** [how it works](https://support.apple.com/guide/mac-help/use-dictation-mh40584/mac), [its languages](https://www.apple.com/macos/feature-availability/), [on the iPhone](https://support.apple.com/guide/iphone/dictate-text-iph2c0651d2/ios). Recordings are transcribed in [Voice Memos](https://support.apple.com/guide/voice-memos/view-a-transcription-of-a-recording-vm4a03609f0d/mac). That it silences the Mac’s sound and leaves the text field when you click away comes from my own test on macOS 27.2.
 
 </details>
+
+<br>
 
 ## It lives in your menu bar
 
