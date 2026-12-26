@@ -77,6 +77,35 @@ Click the small icon, and one panel opens. That’s the whole app.
 - **Answers to any key.** A key combination, a mouse button or a button on a remote. Add as many as you like.
 - **Keeps a history.** Every dictation can be searched and copied, on your Mac only.
 
+## Side by side
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/compare-dark.webp">
+    <img src="docs/assets/compare-light.webp" width="100%" alt="A table with three columns: Speechfield, Apple’s Dictation, and the best of five others. Stays in your text field: only Speechfield has a tick. The music can stay on: Speechfield yes; Apple’s Dictation goes silent, others pause or mute it. Listens only to you: Speechfield yes, Apple no, one of five partly. Mixes languages in a sentence: Speechfield in 14 languages; with Apple you switch by hand; two of five. Never leaves your Mac: Speechfield always, Apple in most languages, three of five as an option. Transcribes recordings: Speechfield yes, and who said what; Apple no; three of five. Free: Speechfield yes, Apple yes, others with limits. Writes the email for you: Speechfield no, that’s a job for your own AI; Apple no; the five others yes, mostly in the cloud. On your phone, too: Speechfield no, maybe one day; Apple yes, mostly on the phone itself; the five others yes, mostly in the cloud.">
+  </picture>
+</p>
+
+The five others are Wispr Flow, Superwhisper, VoiceInk, Aqua Voice and Monologue. A tick means at least one of them does it. A dash means no, or not mentioned.
+
+<details>
+<summary><b>Who does what</b></summary>
+<br>
+
+From the makers’ own pages and my own tests, December 2026. If something has changed, [tell me](https://github.com/Archangeloi89/speechfield/issues).
+
+- **Listens only to you:** [Aqua Voice](https://aquavoice.com/llms.txt) says its model can drop other voices.
+- **Mixes languages:** [Monologue](https://www.monologue.to/), and [Superwhisper](https://superwhisper.com/docs/common-issues/language-detection) with its language set to Automatic. Wispr Flow [keeps to one language per dictation](https://docs.wisprflow.ai/articles/3191899797-use-flow-with-multiple-languages).
+- **Never leaves your Mac:** Superwhisper, [VoiceInk](https://tryvoiceink.com/) and Monologue, if you choose a model that runs on the Mac. Wispr Flow and Aqua Voice work in the cloud.
+- **Transcribes recordings:** [Superwhisper](https://superwhisper.com/docs/get-started/transcribe-files) and VoiceInk, and Aqua Voice from the command line.
+- **Writes the email for you:** all five. Superwhisper and VoiceInk can also use a model on the Mac.
+- **On your phone, too:** all five on the iPhone, some also on Android. VoiceInk and Superwhisper can also work on the iPhone itself.
+- **Music:** [Superwhisper](https://superwhisper.com/docs/get-started/essential-settings), [Wispr Flow](https://docs.wisprflow.ai/articles/7231650589-auto-mute-music-while-dictating-on-macos-how-audio-detection-works) and VoiceInk pause it, mute it or let it play, but don’t say that they leave it out of the text.
+- **Free:** Wispr Flow, Superwhisper, Aqua Voice and Monologue have a free version with limits. VoiceInk costs $25 once, after a trial.
+- **Apple’s Dictation:** [how it works](https://support.apple.com/guide/mac-help/use-dictation-mh40584/mac), [its languages](https://www.apple.com/macos/feature-availability/), [on the iPhone](https://support.apple.com/guide/iphone/dictate-text-iph2c0651d2/ios). Recordings are transcribed in [Voice Memos](https://support.apple.com/guide/voice-memos/view-a-transcription-of-a-recording-vm4a03609f0d/mac). That it silences the Mac’s sound and leaves the text field when you click away comes from my own test on macOS 27.2.
+
+</details>
+
 ## Install
 
 You need a Mac with Apple silicon, macOS 14 or later and about 1 GB of free space, or 2.5 GB with the GPU model.
