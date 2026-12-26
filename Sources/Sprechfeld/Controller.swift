@@ -168,7 +168,7 @@ import SwiftUI
         setUpMicrophone()
         do { try microphone.start(into: s.audio) } catch { return overlay.notice(error.localizedDescription) }
         session = s; dictating = true
-        overlay.show(); overlay.model.state = .init(searching: true)
+        overlay.model.shortcut = shortcut.name; overlay.show(); overlay.model.state = .init(searching: true)
         Learner.shared.stop()
         s.onState = { [weak self, weak s] state in
             MainActor.assumeIsolated { if let self, self.session === s { self.overlay.model.state = state; self.returnKey?.pid = state.pid
@@ -182,7 +182,12 @@ import SwiftUI
                 if error == nil, !text.isEmpty { Thanks.shared.dictated() }
                 self.returnKey?.stop(); self.returnKey = nil
                 if let error = error as? DictationSession.PasswordField { self.overlay.notice(error.localizedDescription) }
-                else if let error { self.overlay.notice("Dictation stopped: \(error.localizedDescription)", seconds: 8) } else { self.overlay.close() }
+                else if let error { self.overlay.notice("Dictation stopped: \(error.localizedDescription)", seconds: 8) }
+                else if let ending = s?.ending {
+                    // Nobody pressed stop, so it must not pass unnoticed.
+                    self.overlay.notice("Message sent, dictation ended", seconds: ending == .page ? 5 : 2.5)
+                    if ending == .page { NSSound(named: "Tink")?.play() }
+                } else { self.overlay.close() }
             }
         }
         levelTimer = .scheduledTimer(withTimeInterval: 0.09, repeats: true) { [weak self, weak s] _ in

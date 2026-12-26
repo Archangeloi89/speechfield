@@ -219,17 +219,19 @@ import ApplicationServices
 
 /// The words visible in the window the user dictates into. Kept in memory for one dictation only.
 enum ScreenText {
-    static func read(pid: pid_t, seconds: Double = 0.6) -> String {
+    /// `fields` false: leaves out what stands in text fields.
+    static func read(pid: pid_t, seconds: Double = 0.6, fields: Bool = true) -> String {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.3)
         guard let w = FieldTarget.value(app, kAXFocusedWindowAttribute), CFGetTypeID(w) == AXUIElementGetTypeID() else { return "" }
         let end = Date().addingTimeInterval(seconds)
-        let names = [kAXSubroleAttribute, kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXVisibleChildrenAttribute, kAXChildrenAttribute] as CFArray
+        let names = [kAXSubroleAttribute, kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXVisibleChildrenAttribute, kAXChildrenAttribute, kAXRoleAttribute] as CFArray
         var queue: [AXUIElement] = [w as! AXUIElement], next = 0, out = ""
         while next < queue.count, next < 4000, out.count < 60_000, Date() < end {
             let e = queue[next]; next += 1
             var r: CFArray?
-            guard AXUIElementCopyMultipleAttributeValues(e, names, [], &r) == .success, let v = r as? [AnyObject], v.count == 6 else { continue }
+            guard AXUIElementCopyMultipleAttributeValues(e, names, [], &r) == .success, let v = r as? [AnyObject], v.count == 7 else { continue }
+            if !fields, FieldTarget.textRoles.contains(v[6] as? String ?? "") { continue }
             if v[0] as? String == kAXSecureTextFieldSubrole { continue }
             for i in 1...3 { if let s = v[i] as? String, !s.isEmpty { out += s.suffix(8000) + "\n" } }
             if let c = (v[4] as? [AXUIElement]).flatMap({ $0.isEmpty ? nil : $0 }) ?? (v[5] as? [AXUIElement]) { queue += c }

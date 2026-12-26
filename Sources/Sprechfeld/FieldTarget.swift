@@ -74,7 +74,7 @@ final class FieldTarget {
         return .field(FieldTarget(element: e, pid: pid))
     }
 
-    private static let textRoles = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
+    static let textRoles = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
 
     /// The page of the document window in front, in Word.
     private static func page(in pid: pid_t) -> AXUIElement? {
@@ -224,13 +224,13 @@ final class FieldTarget {
         // and the result must be visible, otherwise it is never tried again.
         let focused = isFocusedInItsApp
         guard focused || isIdleInItsApp else { return false }
-        if isPage, BackgroundFocus.with(element, pid: pid, { type(s) }) { lastMethod = "typed in background"; return true }
+        if isPage, BackgroundFocus.with(element, pid: pid, { type(s); usleep(UInt32(min(s.utf16.count * 2_000, 1_500_000))) }) { lastMethod = "typed in background"; return true }
         var ready = false
         let place = cursor
         if let before = text, BackgroundFocus.with(element, pid: pid, {
             // Asked again right before typing: the user may just have clicked into another field.
             ready = isFocusedInItsApp || (isIdleInItsApp && takeFocus())
-            if ready { type(s) }
+            if ready { typeUntilThere(s, after: before) }
         }) {
             guard ready else { return false }
             if changed(from: before, by: s) { lastMethod = "typed in background"; prefersTyping = true; retries = 0; return true }
@@ -265,6 +265,20 @@ final class FieldTarget {
             usleep(25_000)
         }
         return false
+    }
+
+    /// A background window loses what it has not taken in by the time we let go of it, so long text goes in piece by piece.
+    private func typeUntilThere(_ s: String, after before: String) {
+        var rest = s[...], expected = before.utf16.count
+        while !rest.isEmpty {
+            let piece = rest.prefix(80); rest = rest.dropFirst(piece.count)
+            type(String(piece)); expected += piece.utf16.count
+            guard s.utf16.count > 20 else { return }
+            for _ in 0..<40 {
+                if let now = text, now.utf16.count >= expected { break }
+                usleep(25_000)
+            }
+        }
     }
 
     private func type(_ s: String) {

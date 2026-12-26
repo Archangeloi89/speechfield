@@ -3,8 +3,10 @@ import FluidAudio
 
 /// One dictation: from the first hotkey press until the text has been delivered.
 final class DictationSession: @unchecked Sendable {
-    struct State: Equatable { static func == (a: State, b: State) -> Bool { a.target == b.target && a.pid == b.pid && a.waiting == b.waiting && a.listening == b.listening && a.searching == b.searching && a.field === b.field }
-        var target: String?; var pid: pid_t?; var tentative = ""; var waiting = 0; var listening = true; var searching = false; var field: FieldTarget? }
+    struct State: Equatable { static func == (a: State, b: State) -> Bool { a.target == b.target && a.pid == b.pid && a.waiting == b.waiting && a.listening == b.listening && a.searching == b.searching && a.lost == b.lost && a.field === b.field }
+        var target: String?; var pid: pid_t?; var tentative = ""; var waiting = 0; var listening = true; var searching = false; var field: FieldTarget?
+        /// The field disappeared or lost our words. The dictation goes on and keeps everything.
+        var lost = false }
     /// What the interface shows; the text itself is not part of it.
     private var shown: State?                 // writer queue
     struct PasswordField: LocalizedError { var errorDescription: String? { "Speechfield does not write into password fields" } }
@@ -88,7 +90,7 @@ final class DictationSession: @unchecked Sendable {
             // Web pages sometimes rebuild their field, so the same words in the same app mean the same field.
             if old.pid == f.pid, !written.isEmpty, f.text?.contains(written.trimmingCharacters(in: .whitespacesAndNewlines)) == true { return false }
             target = f; state.target = f.appName
-            outbox = transcript; started = false; written = ""; lastSeen = ""; goneFor = 0; returned = nil
+            outbox = transcript; started = false; written = ""; lastSeen = ""; awaySince = nil; state.lost = false; returned = nil
             remember(f); log?("moved to \(f.appName)")
             return true
         }
@@ -107,9 +109,10 @@ final class DictationSession: @unchecked Sendable {
         if target == nil, !discards, case .field(let f) = FieldTarget.current(pid: Date().timeIntervalSince(startTime) < 3 ? startApp : nil) { target = f; state.target = f.appName; remember(f) }
         // Some apps need a few seconds to reveal their field. Until then the pill only says that it listens.
         if state.searching, target != nil || Date().timeIntervalSince(startTime) > 5 { state.searching = false }
-        let away = isAway()
-        if !away { deliver() }
-        if away ? goneFor >= 40 : wasSent() { return finishSent() }
+        ticks += 1
+        if awaySince != nil || ticks % 2 == 0 { look() }
+        if wasSent() { return finishSent() }
+        deliver()
         writer.asyncAfter(deadline: .now() + .milliseconds(150)) { self.pump() }
     }
 
@@ -137,65 +140,99 @@ final class DictationSession: @unchecked Sendable {
         if !transcript.isEmpty { transcript += "\n" }
         log?(String(format: "Return passed on after %.2f s", Date().timeIntervalSince(since)))
     }
-    private var written = "", lastSeen = "", ticks = 0, goneFor = 0      // writer queue
+    private var written = "", lastSeen = "", ticks = 0      // writer queue
+    /// Since when there is no field to write into. The words wait meanwhile, however long it takes.
+    private var awaySince: Date?              // writer queue
+    private var seenOnPage = false, nextRead = Date.distantPast, reading = false      // writer queue
 
-    /// While a menu or a dialog is open, many web pages hide everything behind it, so the field is gone for other apps
-    /// and later comes back as a new one. The words wait meanwhile. True: no field to write into at the moment.
-    private func isAway() -> Bool {
-        guard let old = target, !old.stillExists, NSRunningApplication(processIdentifier: old.pid)?.isTerminated == false else { return false }
-        if FieldTarget.isInMenu(old.pid) { goneFor = 0; return true }
-        if returned != nil { return false }       // Return was pressed: wasSent() decides
-        goneFor += 1
-        guard case .field(let f) = FieldTarget.current(pid: old.pid) else { return true }       // six seconds, then it was sent
-        let mine = Set(Learner.words(written).suffix(40)), now = f.text ?? ""
-        guard mine.isEmpty || mine.intersection(Learner.words(now)).count * 4 >= mine.count else {
-            // An empty field without our words: the message is on its way.
-            if goneFor >= 6 { goneFor = 40 }
-            return true
+    /// Is the field still there, with our words in it? Opening a picture, a menu or another page can take it away,
+    /// and it often comes back as a new one. None of that ends the dictation.
+    private func look() {
+        guard let old = target, !cancelled else { return }
+        if holdsOurWords(old) { return back() }
+        if !old.stillExists, case .field(let f) = FieldTarget.current(pid: old.pid), isOurs(f) {
+            target = f; field = f; log?("the field came back"); return back()
         }
-        target = f; field = f; goneFor = 0; log?("the field came back")
-        return false
+        if awaySince == nil { awaySince = Date(); nextRead = Date().addingTimeInterval(0.4); log?("the field is gone, still listening (there: \(old.stillExists), \(Learner.words(old.text ?? "").count) of \(Learner.words(written).count) words)") }
+        let gone = Date().timeIntervalSince(awaySince!)
+        if gone > 1.2, !state.lost { state.lost = true }
+        // A message sent with the mouse shows up on the page within a few seconds.
+        guard started, !reading, !lastSeen.isEmpty, gone < 30, Date() > nextRead, !FieldTarget.isInMenu(old.pid) else { return }
+        reading = true
+        let text = lastSeen, since = awaySince
+        DispatchQueue.global(qos: .userInitiated).async {
+            let found = Self.isMessage(text, on: ScreenText.read(pid: old.pid, seconds: 1.5, fields: false))
+            self.writer.async {
+                self.reading = false; self.nextRead = Date().addingTimeInterval(gone < 5 ? 0.7 : 3)
+                if found, self.awaySince == since, since != nil { self.seenOnPage = true }
+            }
+        }
     }
+    private func back() { awaySince = nil; seenOnPage = false; state.lost = false }
 
-    /// The message was sent or the field emptied, so there is nothing left to dictate into.
-    /// True once the dictated words have disappeared from the field, in two looks in a row.
-    private func wasSent() -> Bool {
-        ticks += 1
-        guard started, let target else { return false }
-        // Return, and then the cursor left the field: sent, even where the page keeps showing the question.
-        if let r = returned {
-            if !target.isFocusedInItsApp { return true }
-            if Date().timeIntervalSince(r) > 2 { returned = nil }
-        }
-        guard ticks % 2 == 0 else { return false }
-        guard target.stillExists else { goneFor += 1; return goneFor >= 4 }
-        guard let now = target.text, now.count < 50_000 else { return false }
+    private func holdsOurWords(_ f: FieldTarget) -> Bool {
+        guard f.stillExists else { return false }
+        // Some fields never show their text; there it only counts that they exist.
+        guard started, let now = f.text, now.count < 50_000 else { return true }
         let mine = Set(Learner.words(written).suffix(40)), left = mine.intersection(Learner.words(now))
-        if left.count * 4 >= mine.count, !now.isEmpty { lastSeen = now; goneFor = 0; return false }
-        // Only after the words were really seen there; some fields never show their text.
-        guard !lastSeen.isEmpty else { return false }
-        goneFor += 1
-        return goneFor >= 2
+        if left.count * 4 >= mine.count, !now.isEmpty { lastSeen = now; return true }
+        return lastSeen.isEmpty
     }
+    /// A new field is ours when it holds our words, or, before the first word, what the old one held.
+    private func isOurs(_ f: FieldTarget) -> Bool {
+        let now = f.text ?? "", mine = Set(Learner.words(written).suffix(40))
+        guard started, !mine.isEmpty else { return now == before }
+        return mine.intersection(Learner.words(now)).count * 4 >= mine.count
+    }
+
+    /// Eight words in a row from the end of the message, or all of a short one as a line of its own.
+    static func isMessage(_ text: String, on page: String) -> Bool {
+        let mine = Learner.words(text)
+        guard !mine.isEmpty else { return false }
+        guard mine.count >= 8 else { return page.split(separator: "\n").contains { Learner.words(String($0)) == mine } }
+        let all = " " + Learner.words(page).joined(separator: " ") + " ", end = Array(mine.suffix(40))
+        return (0...(end.count - 8)).contains { all.contains(" " + end[$0..<($0 + 8)].joined(separator: " ") + " ") }
+    }
+
+    /// Only real signs count: Return was pressed, or the words left the field and now stand on the page.
+    /// A field that is merely gone proves nothing.
+    private func wasSent() -> Bool {
+        guard started, let target else { return false }
+        if let r = returned {
+            // Return, and then the cursor left the field: sent, even where the page keeps showing the question.
+            if Date().timeIntervalSince(r) < 2, !target.isFocusedInItsApp { return true }
+            if awaySince != nil { return true }
+            if Date().timeIntervalSince(r) > 6 { returned = nil }
+        }
+        return seenOnPage
+    }
+
+    /// How a dictation ended that nobody stopped. Main thread.
+    enum Ending { case returnKey, page }
+    private(set) var ending: Ending?
 
     /// Words still on their way belong to the sent message. They stay in the history, not in the empty field.
     private func finishSent() {
         cancelled = true; audio.finish(); log?("sent, dictation ended")
+        let byKey = returned != nil
         let t = transcript.trimmingCharacters(in: .newlines), seen = lastSeen, b = before
         DispatchQueue.main.async {
             Vocabulary.shared.see("")
             if Learner.shared.enabled, !seen.isEmpty { Learner.shared.learn(transcript: t, before: b, after: seen) }
+            self.ending = byKey ? .returnKey : .page
             self.onEnd?(t, nil)
         }
     }
 
     private func deliver() {
         if discards { outbox = "" }
-        if let target, !outbox.isEmpty, !cancelled {
+        if let target, !outbox.isEmpty, !cancelled, awaySince == nil, !started || holdsOurWords(target) {
             var text = outbox
             if !started, target.needsLeadingSpace { text = " " + text }
             if target.insert(text) {
                 started = true; written += outbox; outbox = ""
+                // Words after a new line: that Return did not send anything.
+                if let r = returned, Date().timeIntervalSince(r) > 2 { returned = nil }
                 log?("inserted via \(target.lastMethod)")
             }
         }
