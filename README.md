@@ -20,31 +20,31 @@ Speechfield is dictation that runs entirely on your Mac. Click into a text field
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/assets/film-anywhere.webp" width="100%" alt="A message window that is being dictated into. In front of it, a list of train arrivals with the pointer on it.">
+      <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/film-anywhere-still.webp"><img src="docs/assets/film-anywhere.webp" width="100%" alt="A message window that is being dictated into. In front of it, a list of train arrivals with the pointer on it."></picture>
       <h3>Go anywhere. Your words stay.</h3>
       <p>Switch apps, read, look something up. Every word still lands in the field where you began. A thin frame shows you which one.</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/assets/film-move.webp" width="100%" alt="The text has moved from a message window into a Notes window.">
+      <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/film-move-still.webp"><img src="docs/assets/film-move.webp" width="100%" alt="The text has moved from a message window into a Notes window."></picture>
       <h3>Or take them with you.</h3>
       <p>Click into another field and press the hotkey again. Everything you’ve said moves over.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/assets/film-languages.webp" width="100%" alt="Greetings in fourteen languages circle a window whose text mixes English, Korean, German and Spanish.">
+      <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/film-languages-still.webp"><img src="docs/assets/film-languages.webp" width="100%" alt="Greetings in fourteen languages circle a window whose text mixes English, Korean, German and Spanish."></picture>
       <h3>Change languages mid-sentence.</h3>
       <p>Fourteen languages, from one word to the next. There’s nothing to switch.</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/assets/film-voice.webp" width="100%" alt="Two streams of sound reach a window. Only one of them becomes text; the words of the other one fall down.">
+      <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/film-voice-still.webp"><img src="docs/assets/film-voice.webp" width="100%" alt="Two streams of sound reach a window. Only one of them becomes text; the words of the other one fall down."></picture>
       <h3>It listens to you. Not to Jonas.</h3>
       <p>Save your voice once, and Speechfield leaves out everyone else in the room. Even the radio.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/assets/film-music.webp" width="100%" alt="A record is playing. Its sound breaks off at the edge of the window and falls down, while dictated words keep arriving.">
+      <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/film-music-still.webp"><img src="docs/assets/film-music.webp" width="100%" alt="A record is playing. Its sound breaks off at the edge of the window and falls down, while dictated words keep arriving."></picture>
       <h3>The music can stay on.</h3>
       <p>Speechfield leaves out what your Mac is playing. A song, a podcast, a video, even through the speakers.</p>
     </td>
