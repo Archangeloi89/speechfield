@@ -56,10 +56,12 @@ final class FullModel: @unchecked Sendable {
     func words(_ audio: [Float], clean: Bool) async throws -> [SpokenWord] {
         lock.withLock { _reserved = true }
         defer { lock.withLock { _reserved = false } }
-        return try await perform {
-            try $0.run(audio, options: RunOptions(timestamps: .word, transcriptStyle: clean ? .clean : .verbatim)).words
+        let stop = CancellationToken()
+        return try await withTaskCancellationHandler { try await perform { model in
+            model.setCancellationToken(stop); defer { model.clearCancellationToken() }
+            return try model.run(audio, options: RunOptions(timestamps: .word, transcriptStyle: clean ? .clean : .verbatim)).words
                 .map { SpokenWord(text: $0.text.trimmingCharacters(in: .whitespaces), start: Double($0.t0Ms) / 1000, end: Double($0.t1Ms) / 1000) }
-        }
+        } } onCancel: { stop.cancel() }
     }
 
     /// The GPU runtime aborts at exit unless its model is released first.

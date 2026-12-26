@@ -11,12 +11,16 @@ import ApplicationServices
     var log: ((String) -> Void)?
     var onDone: (() -> Void)?
 
-    struct Fix: Equatable { var heard: String, word: String }
+    struct Fix: Equatable { var heard: String, word: String; var key: String { heard + "\t" + word } }
 
     // MARK: What was seen before it is certain (this Mac only)
 
     private struct Evidence: Codable { var fixes: [String: Int] = [:]; var typed: [String: Int] = [:] }
     private var evidence = Evidence()
+    /// Corrections of ordinary words, seen once. The vocabulary window shows them.
+    @Published private(set) var waiting: [Fix] = []
+    /// What was dictated since the app started, to tell a correction from the user's own typing. In memory only.
+    private var recent: [String] = []
     private static var file: URL {
         if let p = ProcessInfo.processInfo.environment["SPRECHFELD_LEARNING"] { return URL(fileURLWithPath: p) }
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Speechfield/Learning.json")
@@ -37,9 +41,15 @@ import ApplicationServices
     }
     /// Seen once: only used while the right word is visible on screen.
     private func shareUncertain() {
-        Vocabulary.shared.uncertain = evidence.fixes.keys.compactMap { k in
+        waiting = evidence.fixes.keys.sorted().compactMap { k in
             let p = k.components(separatedBy: "\t"); return p.count == 2 ? Fix(heard: p[0], word: p[1]) : nil
         }
+        Vocabulary.shared.uncertain = waiting
+    }
+    /// The user decides about a waiting correction in the window.
+    func settle(_ f: Fix, learn: Bool) {
+        evidence.fixes[f.key] = nil; save()
+        if learn { Vocabulary.shared.learn(Term(word: f.word, heardAs: [f.heard], learned: true)) }
     }
 
     // MARK: Watching
@@ -49,18 +59,31 @@ import ApplicationServices
     /// Terminals mix the user's words with program output, so nothing can be learned there.
     private static let terminals = ["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable", "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm"]
 
-    func watch(_ field: FieldTarget, transcript: String, before: String, seconds: Double = 90) {
+    func watch(_ field: FieldTarget, transcript: String, before: String, seconds: Double = 300) {
         stop()
         guard enabled, !transcript.isEmpty, !Self.terminals.contains(NSRunningApplication(processIdentifier: field.pid)?.bundleIdentifier ?? "") else { onDone?(); return }
         current = (transcript, before, "")
         let said = Set(Self.words(transcript).map { $0.lowercased() })
         watching = Task { [weak self] in
-            var last = "", end = Date().addingTimeInterval(seconds)
+            var last = "", end = Date().addingTimeInterval(seconds), field = field, gone = 0
             while Date() < end, !Task.isCancelled {
                 // Reading another app's field can take a moment, so not on the main thread.
-                let text = await Task.detached { field.text }.value
+                let f = field
+                let (text, again) = await Task.detached { () -> (String?, FieldTarget?) in
+                    if let t = f.text { return (t, nil) }
+                    // A menu can take the field away; it comes back as a new one.
+                    if case .field(let n) = FieldTarget.current(pid: f.pid) { return (n.text, n) }
+                    return (nil, nil)
+                }.value
                 guard let self, !Task.isCancelled else { return }
-                guard let text, text.count < 50_000 else { break }
+                if let again { field = again }
+                guard let text else {
+                    gone += 1
+                    guard gone < 20 else { break }
+                    try? await Task.sleep(for: .milliseconds(300)); continue
+                }
+                gone = 0
+                guard text.count < 50_000 else { break }
                 let found = Set(Self.words(text).map { $0.lowercased() })
                 // Sent, cleared or another document: what was there before counts.
                 guard Double(said.intersection(found).count) >= Double(said.count) * 0.5 else { break }
@@ -87,19 +110,32 @@ import ApplicationServices
     func learn(transcript: String, before: String, after: String) {
         let v = Vocabulary.shared
         let known = { (w: String) in v.terms.contains { $0.word == w } }
-        for f in Self.fixes(from: transcript, to: after) {
+        recent = (recent + [transcript]).suffix(20)
+        var found = Self.fixes(from: transcript, to: after)
+        // An earlier dictation in the same field, corrected only now.
+        let said = " " + Self.words(recent.joined(separator: " ")).joined(separator: " ").lowercased() + " "
+        for f in Self.fixes(from: before, to: after) where !found.contains(f) && said.contains(" " + f.heard.lowercased() + " ") { found.append(f) }
+        for f in found {
             // The user took one of our replacements back.
             if let t = v.terms.first(where: { $0.word == f.heard && $0.heardAs.contains { $0.caseInsensitiveCompare(f.word) == .orderedSame } }) {
                 v.unlearn(f.word, of: t.word); log?("unlearned: \(f.word) → \(t.word)"); continue
             }
             guard !v.isRejected(f.word) else { continue }
-            let newWord = v.isUnusual(f.word), heardOrdinary = v.isOrdinary(f.heard)
+            // Our own word, now with a capital: the new spelling counts.
+            if f.word.first?.isUppercase == true, let t = v.terms.first(where: { $0.learned && $0.word == f.heard && $0.word != f.word && $0.word.lowercased() == f.word.lowercased() }) {
+                v.save(Term(word: f.word, heardAs: t.heardAs, learned: true), replacing: t.word); log?("respelled: \(f.word)"); continue
+            }
+            // "speech field" made into "speechfield": certain at once, unless that is an ordinary word like "everyday".
+            let joined = v.isNewCompound(f.word, of: f.heard)
+            // "a lot" typed as "alot" is a slip.
+            if !joined, f.word == f.word.lowercased(), f.heard.contains(" "), f.heard.replacingOccurrences(of: " ", with: "").lowercased() == f.word { continue }
+            let newWord = joined || v.isUnusual(f.word), heardOrdinary = v.isOrdinary(f.heard)
             let severalWords = f.word.contains(" ") || f.heard.contains(" ")
             let caseOnly = f.heard.lowercased() == f.word.lowercased()
             // One ordinary word for another is an edit, not a hearing mistake to remember.
             guard newWord || (f.word.first?.isUppercase == true && !caseOnly && (severalWords || (v.isNameLike(f.word) && !Self.sameStem(f)))) else { continue }
-            let key = f.heard + "\t" + f.word, count = (evidence.fixes[key] ?? 0) + 1
-            let sure = !known(f.heard) && !caseOnly && !Vocabulary.isCapitals(f.heard) && (count >= 2 || !heardOrdinary)
+            let key = f.key, count = (evidence.fixes[key] ?? 0) + 1
+            let sure = !known(f.heard) && !caseOnly && !Vocabulary.isCapitals(f.heard) && (count >= 2 || joined || !heardOrdinary)
             if sure || newWord {
                 v.learn(Term(word: f.word, heardAs: sure ? [f.heard] : [], learned: true))
                 log?("learned: \(f.word)" + (sure ? " = \(f.heard)" : ""))

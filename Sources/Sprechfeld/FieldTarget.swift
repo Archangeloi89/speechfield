@@ -116,6 +116,63 @@ final class FieldTarget {
         if isPage { return !Self.textRoles.contains(Self.value(f, kAXRoleAttribute) as? String ?? "") && Self.page(in: pid).map { CFEqual($0, element) } ?? false }
         return CFEqual(f, element)
     }
+    /// Claude and others report no focus at all, or a button, once the user has left for another app. Our field is still there
+    /// and nobody types in that app, so it may have the cursor back. Never while another text field or a menu has it.
+    private var isIdleInItsApp: Bool {
+        guard !isPage, stillExists else { return false }
+        guard let f = Self.focused(in: pid) else { return true }
+        return !Self.textRoles.contains(Self.value(f, kAXRoleAttribute) as? String ?? "") && !Self.isInMenu(pid)
+    }
+    /// Only true once the app confirms it.
+    private func takeFocus() -> Bool {
+        if isFocusedInItsApp { return true }
+        guard AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else { return false }
+        for _ in 0..<12 {
+            if isFocusedInItsApp { return true }
+            usleep(25_000)
+        }
+        return false
+    }
+    /// Moves the cursor by one character and back. A window that is out of sight does not carry that out.
+    private func answers() -> Bool {
+        guard isFocusedInItsApp else { return isIdleInItsApp && takeFocus() }
+        guard let at = home ?? cursor else { return false }
+        // Nothing to move in an empty field: then it only has to be on screen.
+        guard at.location > 0 || at.length > 0 else {
+            let info = BackgroundFocus.windowNumber(element).flatMap { CGWindowListCopyWindowInfo([.optionIncludingWindow], $0) as? [[String: Any]] }?.first
+            return info?[kCGWindowIsOnscreen as String] as? Bool == true
+        }
+        let near = CFRange(location: max(0, at.location - 1), length: 0)
+        guard setCursor(near) else { _ = setCursor(at); return false }
+        // Requests from before may still arrive, so the cursor has to stay where it belongs.
+        for _ in 0..<5 {
+            guard setCursor(at) else { return false }
+            usleep(200_000)
+            if let c = cursor, c.location == at.location, c.length == at.length { return true }
+        }
+        return false
+    }
+    /// What was added to the text at the place where we wrote, if nothing else changed.
+    private func scrap(since before: String) -> CFRange? {
+        guard let at = home, at.length == 0, let now = text as NSString? else { return nil }
+        let old = before as NSString, n = now.length - old.length
+        guard n > 0, n < 200, at.location <= old.length,
+              now.replacingCharacters(in: NSRange(location: at.location, length: n), with: "") == before else { return nil }
+        return CFRange(location: at.location, length: n)
+    }
+    private var cursor: CFRange? {
+        guard let v = Self.value(element, kAXSelectedTextRangeAttribute), CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
+        var r = CFRange(); return AXValueGetValue(v as! AXValue, .cfRange, &r) ? r : nil
+    }
+    private func setCursor(_ r: CFRange) -> Bool {
+        var r = r
+        guard let v = AXValueCreate(.cfRange, &r), AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, v) == .success else { return false }
+        for _ in 0..<12 {
+            if let c = cursor, c.location == r.location, c.length == r.length { return true }
+            usleep(25_000)
+        }
+        return false
+    }
     private var isFrontmost: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
     var text: String? { Self.value(element, kAXValueAttribute) as? String }
 
@@ -134,8 +191,19 @@ final class FieldTarget {
     /// False means nothing was written and the text should wait for the user's return.
     func insert(_ s: String) -> Bool {
         // A browser whose window is out of sight may take a word and show it only later. Then it must not be written twice.
-        if let u = unsure, isFrontmost, !changed(from: u.before, by: u.word) { unsure = nil }
+        if let u = unsure, isFrontmost, !changed(from: u.before, by: u.word) { unsure = nil; backgroundBlocked = false }
         if let u = unsure, let now = text, now != u.before, now.contains(u.word) { arrived = u.word; unsure = nil; backgroundBlocked = false; prefersTyping = true }
+        if backgroundBlocked, let u = unsure, !isFrontmost, prefersTyping || retries < 4, Date().timeIntervalSince(missed) > min(5, 1.2 * Double(retries + 1)) {
+            retries += 1; missed = Date()
+            // The field answers, yet the word is not there: it was lost, so it may be written again.
+            // No answer: the window is out of sight and the word may still show up. Then it waits for the user.
+            var answers = false
+            if isFocusedInItsApp || isIdleInItsApp, BackgroundFocus.with(element, pid: pid, { answers = self.answers() }), answers {
+                if text == u.before { unsure = nil; backgroundBlocked = false }
+                // Only a scrap of it arrived while the window was coming back. It is selected, so that the whole word replaces it.
+                else if let scrap = scrap(since: u.before), setCursor(scrap) { unsure = nil; backgroundBlocked = false }
+            }
+        }
         guard !arrived.isEmpty else { return write(s) }
         let all = s.drop { $0 == " " }
         guard all.hasPrefix(arrived) else { arrived = ""; return write(s) }
@@ -143,7 +211,7 @@ final class FieldTarget {
         guard rest.isEmpty || write(rest) else { return false }
         arrived = ""; return true
     }
-    private var unsure: (before: String, word: String)?, arrived = ""
+    private var unsure: (before: String, word: String)?, arrived = "", missed = Date.distantPast, retries = 0, home: CFRange?
 
     private func write(_ s: String) -> Bool {
         if isFrontmost {
@@ -154,11 +222,19 @@ final class FieldTarget {
         if !prefersTyping, insertThroughAccessibility(s) { return true }
         // Typing goes to whatever field that app has focused, so it must still be ours,
         // and the result must be visible, otherwise it is never tried again.
-        guard isFocusedInItsApp else { return false }
+        let focused = isFocusedInItsApp
+        guard focused || isIdleInItsApp else { return false }
         if isPage, BackgroundFocus.with(element, pid: pid, { type(s) }) { lastMethod = "typed in background"; return true }
-        if let before = text, BackgroundFocus.with(element, pid: pid, { type(s) }) {
-            if changed(from: before, by: s) { lastMethod = "typed in background"; prefersTyping = true; return true }
-            unsure = (before, arrived + s.drop { arrived.isEmpty && $0 == " " })
+        var ready = false
+        let place = cursor
+        if let before = text, BackgroundFocus.with(element, pid: pid, {
+            // Asked again right before typing: the user may just have clicked into another field.
+            ready = isFocusedInItsApp || (isIdleInItsApp && takeFocus())
+            if ready { type(s) }
+        }) {
+            guard ready else { return false }
+            if changed(from: before, by: s) { lastMethod = "typed in background"; prefersTyping = true; retries = 0; return true }
+            missed = Date(); home = place; unsure = (before, arrived + s.drop { arrived.isEmpty && $0 == " " })
         }
         backgroundBlocked = true
         return false

@@ -106,6 +106,9 @@ struct Term: Equatable, Identifiable {
             Self.merge(t, into: &l); return true
         }
     }
+    func add(_ new: [Term]) {
+        change { l in new.forEach { Self.merge($0, into: &l) }; return !new.isEmpty }
+    }
     func unlearn(_ heard: String, of word: String) {
         change { l in
             guard let i = l.firstIndex(where: { $0.word == word }) else { return false }
@@ -117,6 +120,22 @@ struct Term: Equatable, Identifiable {
     /// Capitals always pass the spelling check, so TAIS is judged as Tais.
     func isUnusual(_ phrase: String) -> Bool {
         phrase.split(separator: " ").contains { let w = String($0); return !isRealWord(w) || (Self.isCapitals(w) && !isRealWord(w.capitalized)) }
+    }
+    /// Several words written as one that the language of those words does not know. German accepts any compound, so it alone proves nothing.
+    func isNewCompound(_ word: String, of heard: String) -> Bool {
+        let parts = heard.split { $0 == " " || $0 == "-" }.map(String.init)
+        // Short parts are left alone: "alot" and "infront" are slips, not names.
+        guard parts.count > 1, parts.allSatisfy({ $0.count >= 3 }), parts.joined().lowercased() == word.lowercased() else { return false }
+        // macOS accepts the name of an installed app in every language.
+        return Self.appNames.contains(word.lowercased()) || ["en", "de"].contains { l in parts.allSatisfy { spelled($0, l) } && !spelled(word, l) && !spelled(word.lowercased(), l) }
+    }
+    private static var appNames: Set<String> {
+        let folders = ["/Applications", NSHomeDirectory() + "/Applications"]
+        let installed = folders.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }.filter { $0.hasSuffix(".app") }.map { String($0.dropLast(4)) }
+        return Set((installed + ["Speechfield"]).map { $0.lowercased() })
+    }
+    private func spelled(_ w: String, _ language: String) -> Bool {
+        NSSpellChecker.shared.checkSpelling(of: w, startingAt: 0, language: language, wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound
     }
     /// A name macOS happens to know: correct with a capital, unknown without.
     func isNameLike(_ w: String) -> Bool { w.first?.isUppercase == true && !w.contains(" ") && !isRealWord(w.lowercased()) }
@@ -264,6 +283,8 @@ struct VocabularyView: View {
     @State private var word = ""
     @State private var heard = ""
     @FocusState private var inWord: Bool
+    @State private var note: String?
+    @State var offer: [Term]?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -272,13 +293,29 @@ struct VocabularyView: View {
                 TextField("Heard as (optional)", text: $heard)
                 Button("Add", action: add).keyboardShortcut(.defaultAction).disabled(clean(word).isEmpty)
             }.textFieldStyle(.roundedBorder)
-            if v.terms.isEmpty {
+            if let offer {
+                WordListOffer(terms: offer, add: { v.add($0); self.offer = nil }, cancel: { self.offer = nil })
+            } else if v.terms.isEmpty, learner.waiting.isEmpty {
                 VStack(spacing: 6) {
-                    Text("This fills up by itself").fontWeight(.semibold)
-                    Text("Correct a name after dictating it, and Speechfield remembers it.").foregroundStyle(.secondary)
+                    Text("No words yet").fontWeight(.semibold)
+                    Text("Correct a name in the text after dictating it, and Speechfield learns it. Ordinary words need two corrections. To start with a full list, ask your AI.")
+                        .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 340).fixedSize(horizontal: false, vertical: true)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(v.terms.reversed()) { t in
+                List {
+                    if !learner.waiting.isEmpty {
+                        Section("Corrected once. Learned the next time, or now:") {
+                            ForEach(learner.waiting, id: \.key) { f in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 1) { Text(f.word); Text("Heard as " + f.heard).font(.caption).foregroundStyle(.secondary) }
+                                    Spacer()
+                                    Button("Learn") { learner.settle(f, learn: true) }.accessibilityLabel("Learn \(f.word)")
+                                    Button { learner.settle(f, learn: false) } label: { Image(systemName: "trash") }.accessibilityLabel("Forget \(f.word)")
+                                }.buttonStyle(.borderless).padding(.vertical, 2)
+                            }
+                        }
+                    }
+                    ForEach(v.terms.reversed()) { t in
                     HStack {
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 5) {
@@ -292,7 +329,28 @@ struct VocabularyView: View {
                             .accessibilityLabel("Edit \(t.word)")
                         Button { v.remove(t.word) } label: { Image(systemName: "trash") }.accessibilityLabel("Remove \(t.word)")
                     }.buttonStyle(.borderless).padding(.vertical, 2)
+                    }
                 }.listStyle(.inset).clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            if offer == nil {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Let your AI fill this")
+                        Text(note ?? "Send it the prompt, copy its answer, paste it here.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Copy prompt") {
+                        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(WordList.prompt(), forType: .string)
+                        note = "Copied. Send it to your AI, then copy its answer."
+                    }
+                    // Apple's own button, so macOS does not ask for permission to read the clipboard.
+                    PasteButton(payloadType: String.self) { s in
+                        Task { @MainActor in
+                            let found = WordList.read(s.joined(separator: "\n"), into: v)
+                            if found.isEmpty { note = "No new words found in what you copied." } else { note = nil; offer = found }
+                        }
+                    }
+                }
             }
             Toggle("Learn from my corrections", isOn: $learner.enabled)
             Label(v.problem ?? (v.isSynced ? "Synced with your other Macs through iCloud Drive" : "Turn on iCloud Drive to sync with your other Macs"),

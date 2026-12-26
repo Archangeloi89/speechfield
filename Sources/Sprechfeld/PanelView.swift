@@ -104,7 +104,7 @@ struct PanelView: View {
                     Label(recordings.progress ?? "Transcribe recordings…", systemImage: "waveform").lineLimit(1).truncationMode(.middle)
                 }.disabled(recordings.progress != nil)
                 if recordings.progress != nil {
-                    Button { recordings.stop() } label: { Image(systemName: "stop.circle") }.help("Stop after this recording").accessibilityLabel("Stop after this recording")
+                    Button { recordings.stop() } label: { Image(systemName: "stop.circle") }.help("Stop transcribing").accessibilityLabel("Stop transcribing")
                 }
                 Spacer()
                 Menu {

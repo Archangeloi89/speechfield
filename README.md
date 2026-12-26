@@ -27,7 +27,7 @@ Speech is recognized on your Mac. There is no account, no subscription and no cl
 - **Starts at once.** The microphone is ready before you press the key, so the first word is not lost.
 - **Two models.** The Neural Engine for speed and low power, and an optional one on the GPU for the best accuracy.
 - **14 languages, freely mixed.** Slip a word or half a sentence from another language into any sentence and keep talking. There is nothing to switch.
-- **Learns your words.** Correct a name once, and it is spelled that way from then on.
+- **Learns your words.** Correct a name in the text, and Speechfield remembers it. Or let your own AI write the whole list.
 - **Only allowed speakers.** Save your voice, and other people in the room are left out.
 - **Recordings to text**, one file or a whole folder, with speakers and times.
 - **Your own shortcut:** a key combination, a mouse button or a button on a remote. Add as many as you like.
@@ -52,7 +52,11 @@ Speechfield never writes into password fields.
 
 ## Names and special terms
 
-Enter them under **Vocabulary**, or simply correct them in the text after dictating: Speechfield notices and remembers. The list syncs between your Macs through your own iCloud Drive.
+Enter them under **Vocabulary**, or simply correct them in the text after dictating. Unusual names and words you join, such as “speech field” into “Speechfield”, are learned at once. Ordinary words need two corrections, or one click in the window.
+
+**Let your AI fill it.** Your AI assistant may already know the names in your life and work. Click **Copy prompt**, send it to your assistant, copy its answer and click **Paste**. You choose which words to keep. Speechfield itself sends nothing.
+
+The list syncs between your Macs through your own iCloud Drive.
 
 ## Voices
 
@@ -99,7 +103,7 @@ Speechfield is signed with a Developer ID and notarized by Apple. It opens at lo
 ## Private by design
 
 - **Your voice stays on your Mac**, and so do the text and the history. Dictated audio is not saved.
-- **To spell names correctly**, Speechfield reads the visible text of the window you dictate into. To learn from corrections, it looks at that field for up to 90 seconds afterwards. Only the words it learned are kept.
+- **To spell names correctly**, Speechfield reads the visible text of the window you dictate into. To learn from corrections, it looks at that field for up to five minutes afterwards. Only the words it learned are kept.
 - **Two connections, nothing else:** Hugging Face for the models, and GitHub once a day for updates. Neither receives anything about you beyond what any download reveals, such as your IP address. There are no analytics.
 - **The vocabulary and saved voices** go to your own iCloud Drive if you use it. Voices stay on this Mac if you turn off syncing.
 

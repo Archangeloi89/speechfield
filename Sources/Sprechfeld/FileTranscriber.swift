@@ -26,8 +26,8 @@ enum FileTranscriber {
     }
 
     private static func convert(_ file: URL, to wav: URL) async throws {
-        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
-            let p = Process()
+        let p = Process()
+        try await withTaskCancellationHandler { try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
             p.executableURL = URL(fileURLWithPath: "/usr/bin/afconvert")
             p.arguments = ["-f", "WAVE", "-d", "LEI16@16000", "-c", "1", file.path, wav.path]
             p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
@@ -35,7 +35,7 @@ enum FileTranscriber {
                 $0.terminationStatus == 0 ? c.resume() : c.resume(throwing: Failure(errorDescription: "macOS could not read \(file.lastPathComponent)."))
             }
             do { try p.run() } catch { c.resume(throwing: error) }
-        }
+        } } onCancel: { if p.isRunning { p.terminate() } }
     }
 }
 

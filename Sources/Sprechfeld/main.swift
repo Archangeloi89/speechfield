@@ -36,9 +36,10 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
         History.shared.flush(); FullModel.shared.shutDown(); exit(error == nil ? 0 : 1) }
     if let v = ProcessInfo.processInfo.environment["SPRECHFELD_VOCABULARY"] { Vocabulary.shared.apply(Vocabulary.parse(try String(contentsOfFile: v, encoding: .utf8))) }
     if target == nil { session.discardOutput() }
+    if let l = args.firstIndex(of: "--loudness"), let v = Float(args[l + 1]) { Remnants.remember(v, "test") }
     session.run(LiveTranscriber(), clean: true, useFull: !args.contains("--nano"),
                 allowed: myVoice, others: Voices.shared.others.flatMap(\.prints),
-                language: args.firstIndex(of: "--language").map { args[$0 + 1] }, playing: args.contains("--playing"))
+                language: args.firstIndex(of: "--language").map { args[$0 + 1] }, playing: args.contains("--playing"), microphone: args.contains("--loudness") ? "test" : "")
     if let m = args.firstIndex(of: "--move"), let pid = pid_t(args[m + 1]) {
         DispatchQueue.global().asyncAfter(deadline: .now() + 7) {
             if case .field(let f) = FieldTarget.current(pid: pid) { print("move: \(session.move(to: f)), again: \(session.move(to: f))") } else { print("move: no field") }
@@ -63,16 +64,37 @@ if let i = CommandLine.arguments.firstIndex(of: "--learn-from") {
     Learner.shared.log = { print("  " + $0) }
     Vocabulary.shared.reload(); RunLoop.main.run(until: Date().addingTimeInterval(0.3))
     for k in stride(from: 0, to: a.count - 1, by: 2) {
-        print(a[k], "=>", a[k + 1], Learner.fixes(from: a[k], to: a[k + 1]).map { "\($0.heard)→\($0.word)" })
-        Learner.shared.learn(transcript: a[k], before: "", after: a[k + 1]); RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        // "before | dictated": what the field already held.
+        let p = a[k].components(separatedBy: " | "), said = p.last!
+        print(a[k], "=>", a[k + 1], Learner.fixes(from: said, to: a[k + 1]).map { "\($0.heard)→\($0.word)" })
+        Learner.shared.learn(transcript: said, before: p.count > 1 ? p[0] : "", after: a[k + 1]); RunLoop.main.run(until: Date().addingTimeInterval(0.2))
     }
     Vocabulary.shared.terms.forEach { print("TERM " + $0.line) }
+    exit(0)
+}
+
+// Test mode: Speechfield --read-words <file with an AI's answer>
+if let i = CommandLine.arguments.firstIndex(of: "--read-words") {
+    Vocabulary.shared.reload(); RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    let found = WordList.read(try String(contentsOfFile: CommandLine.arguments[i + 1], encoding: .utf8), into: Vocabulary.shared)
+    found.forEach { print("NEW " + $0.line) }
+    Vocabulary.shared.add(found); RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+    Vocabulary.shared.terms.forEach { print("TERM " + $0.line) }
+    CommandLine.arguments.dropFirst(i + 2).forEach { print($0, "=>", Vocabulary.shared.correct($0)) }
     exit(0)
 }
 
 // Test mode: Speechfield --file <recordings or folders> [--name "Speaker 1=Anna"]
 if let i = CommandLine.arguments.firstIndex(of: "--file") {
     let t = Date(), rest = Array(CommandLine.arguments[(i + 1)...]), n = rest.firstIndex(of: "--name") ?? rest.count
+    // SPRECHFELD_STOP=<seconds>: presses Stop, then transcribes everything again.
+    if let s = ProcessInfo.processInfo.environment["SPRECHFELD_STOP"].flatMap(Double.init) {
+        var pressed = Date()
+        Task { @MainActor in try? await Task.sleep(for: .seconds(s)); print("stop at:", Recordings.shared.progress ?? "-"); pressed = Date(); Recordings.shared.stop() }
+        let r = await Recordings.shared.run(rest[..<n].map { URL(fileURLWithPath: $0) }, clean: true)
+        print(String(format: "stopped %@ after %.2f s, written %d", "\(r.stopped)", Date().timeIntervalSince(pressed), r.written.count), r.failures)
+        if ProcessInfo.processInfo.environment["SPRECHFELD_ONCE"] != nil { FullModel.shared.shutDown(); exit(0) }
+    }
     let r = await Recordings.shared.run(rest[..<n].map { URL(fileURLWithPath: $0) }, clean: true)
     print(String(format: "%.1fs, written %d, skipped %d ", Date().timeIntervalSince(t), r.written.count, r.skipped), r.failures)
     if let v = ProcessInfo.processInfo.environment["SPRECHFELD_VOCABULARY"] { Vocabulary.shared.apply(Vocabulary.parse(try String(contentsOfFile: v, encoding: .utf8))) }

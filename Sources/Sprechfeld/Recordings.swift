@@ -16,15 +16,21 @@ import AppKit
     @Published private(set) var unknown: [Unknown] = []
     private var documents: [Document] = []
     private var labels: [String: String] = [:]
-    private var stopped = false
+    private var job: Task<Outcome, Never>?
     private var player: AVAudioPlayer?
     static let types: Set<String> = ["wav", "mp3", "m4a", "aac", "aif", "aiff", "flac", "caf", "m4b", "mp4", "ogg", "opus"]
 
-    struct Outcome { var written: [URL] = []; var skipped = 0; var failures: [String] = [] }
-    func stop() { stopped = true }
+    struct Outcome { var written: [URL] = []; var skipped = 0; var failures: [String] = []; var stopped = false }
+    /// Ends the recording at hand, too. It leaves no transcript; the finished ones stay.
+    func stop() { job?.cancel(); if progress != nil { progress = "Stopping…" } }
 
     /// Files and folders. A recording that already has "<name>.md" beside it is left alone when it comes from a folder.
     func run(_ urls: [URL], clean: Bool) async -> Outcome {
+        let j = Task { await work(urls, clean: clean) }
+        job = j; defer { job = nil }
+        return await j.value
+    }
+    private func work(_ urls: [URL], clean: Bool) async -> Outcome {
         var result = Outcome(), files: [URL] = []
         for u in urls {
             if (try? u.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
@@ -34,10 +40,11 @@ import AppKit
                 }
             } else { files.append(u) }
         }
-        unknown = []; documents = []; labels = [:]; stopped = false
-        for (i, f) in files.enumerated() where !stopped {
+        unknown = []; documents = []; labels = [:]
+        for (i, f) in files.enumerated() where !Task.isCancelled {
             progress = files.count == 1 ? f.lastPathComponent : "\(i + 1) of \(files.count): \(f.lastPathComponent)"
             do { result.written.append(try await transcribe(f, clean: clean)) }
+            catch where Task.isCancelled { result.stopped = true }
             catch { result.failures.append("\(f.lastPathComponent): \(error.localizedDescription)") }
         }
         progress = nil
@@ -52,16 +59,17 @@ import AppKit
         // Hours of audio go through in sections of about ten minutes, cut at the quietest moment.
         var words: [SpokenWord] = [], at = 0
         while at < audio.count {
-            if stopped { throw FileTranscriber.Failure(errorDescription: "Stopped.") }
-            if audio.count > LongAudio.section { progress = "\(Int(Double(at) / Double(audio.count) * 100))% of \(step)" }
+            try Task.checkCancellation()
+            if audio.count > LongAudio.section, !Task.isCancelled { progress = "\(Int(Double(at) / Double(audio.count) * 100))% of \(step)" }
             let end = try audio.sectionEnd(from: at), offset = Double(at) / 16000
             words += try await FullModel.shared.words(try audio.read(at..<end), clean: clean)
                 .map { SpokenWord(text: $0.text, start: $0.start + offset, end: $0.end + offset) }
             at = end
         }
         guard !words.isEmpty else { throw FileTranscriber.Failure(errorDescription: "No speech was found.") }
-        if audio.count > LongAudio.section { progress = "Telling voices apart in \(step)" }
+        if audio.count > LongAudio.section, !Task.isCancelled { progress = "Telling voices apart in \(step)" }
         let found = await voices
+        try Task.checkCancellation()
         let segments = found?.segments.map { (id: $0.speakerId, start: Double($0.startTimeSeconds), end: Double($0.endTimeSeconds)) } ?? []
         var turns = Self.joined(zip(words, try await Speakers.assign(words, segments, audio)).map { Turn(speaker: $1, words: [$0]) })
 
@@ -85,6 +93,7 @@ import AppKit
             for i in turns.indices where turns[i].speaker == id { turns[i].speaker = key }
         }
         turns = Self.joined(turns).map { Turn(speaker: $0.speaker, words: Vocabulary.shared.correct($0.words)) }
+        try Task.checkCancellation()
         let out = Self.free(file)
         let date = try? file.resourceValues(forKeys: [.creationDateKey]).creationDate
         var d = Document(source: file, out: out, date: date, length: Double(audio.count) / 16000, turns: turns, written: "")

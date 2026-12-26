@@ -253,6 +253,7 @@ import SwiftUI
             if !r.written.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(r.written) }
             if !Recordings.shared.unknown.isEmpty, Set(Recordings.shared.unknown.map(\.label)).count > 1 || !Voices.shared.known.isEmpty { showVoices() }
             guard session == nil else { return }
+            if r.stopped { return overlay.notice(r.written.isEmpty ? "Transcription stopped" : "Stopped. \(r.written.count) finished \(r.written.count == 1 ? "transcript stays" : "transcripts stay").") }
             if !r.failures.isEmpty { overlay.notice(r.failures.count == 1 ? r.failures[0] : "\(r.failures.count) recordings could not be transcribed", seconds: 10) }
             else if r.written.isEmpty { overlay.notice(r.skipped > 0 ? "All \(r.skipped) recordings already have a transcript" : "No recordings found") }
         }
