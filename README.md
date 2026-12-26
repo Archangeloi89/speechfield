@@ -56,27 +56,6 @@ Speechfield is dictation that runs entirely on your Mac. Click into a text field
   </tr>
 </table>
 
-## It lives in your menu bar
-
-Click the small icon, and one panel opens. That’s the whole app.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/app-dark.webp">
-    <img src="docs/assets/app-light.webp" width="100%" alt="A Mac’s screen. Speechfield is a small icon in the menu bar, and its panel hangs open below it: Start dictation, the choice between GPU and Neural Engine, microphone, languages, noise reduction and allowed voices, with the note that this also keeps out music from other devices. Beside it the searchable history, the vocabulary with correct spellings, and the voices that are allowed to dictate.">
-  </picture>
-  <br><sub>The app’s real windows, with invented content.</sub>
-</p>
-
-## And the small things
-
-- **Starts at once.** The microphone is ready before you press the key, so the first word isn’t lost.
-- **Learns your words.** Correct a name in the text, and it’s spelled that way from then on. Or let your own AI write the whole list.
-- **Turns recordings into text.** One file or a whole folder, with speakers and times.
-- **Cleans up.** “Um” and repeated words are left out, unless you want them.
-- **Answers to any key.** A key combination, a mouse button or a button on a remote. Add as many as you like.
-- **Keeps a history.** Every dictation can be searched and copied, on your Mac only.
-
 ## Side by side
 
 <p align="center">
@@ -105,6 +84,27 @@ From the makers’ own pages and my own tests, December 2026. If something has c
 - **Apple’s Dictation:** [how it works](https://support.apple.com/guide/mac-help/use-dictation-mh40584/mac), [its languages](https://www.apple.com/macos/feature-availability/), [on the iPhone](https://support.apple.com/guide/iphone/dictate-text-iph2c0651d2/ios). Recordings are transcribed in [Voice Memos](https://support.apple.com/guide/voice-memos/view-a-transcription-of-a-recording-vm4a03609f0d/mac). That it silences the Mac’s sound and leaves the text field when you click away comes from my own test on macOS 27.2.
 
 </details>
+
+## It lives in your menu bar
+
+Click the small icon, and one panel opens. That’s the whole app.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/app-dark.webp">
+    <img src="docs/assets/app-light.webp" width="100%" alt="A Mac’s screen. Speechfield is a small icon in the menu bar, and its panel hangs open below it: Start dictation, the choice between GPU and Neural Engine, microphone, languages, noise reduction and allowed voices, with the note that this also keeps out music from other devices. Beside it the searchable history, the vocabulary with correct spellings, and the voices that are allowed to dictate.">
+  </picture>
+  <br><sub>The app’s real windows, with invented content.</sub>
+</p>
+
+## And the small things
+
+- **Starts at once.** The microphone is ready before you press the key, so the first word isn’t lost.
+- **Learns your words.** Correct a name in the text, and it’s spelled that way from then on. Or let your own AI write the whole list.
+- **Turns recordings into text.** One file or a whole folder, with speakers and times.
+- **Cleans up.** “Um” and repeated words are left out, unless you want them.
+- **Answers to any key.** A key combination, a mouse button or a button on a remote. Add as many as you like.
+- **Keeps a history.** Every dictation can be searched and copied, on your Mac only.
 
 ## Install
 
