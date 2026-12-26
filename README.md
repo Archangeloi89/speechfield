@@ -1,56 +1,113 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.webp">
-    <img src="docs/assets/hero-light.webp" width="100%" alt="Speechfield. Dictation that stays in its field. A letter is being dictated into a text field with a thin teal frame, while a window with a planting calendar is open in front of it. A small pill under the menu bar shows that Speechfield is listening.">
-  </picture>
+  <a href="https://speechfield.app">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/hero-still.webp">
+      <img src="docs/assets/hero.webp" width="100%" alt="Speechfield. Talk. Your Mac types. A voice, drawn as a stream of bars, flies into a message window and becomes words. It keeps landing there while another window is in front, and while a record is playing.">
+    </picture>
+  </a>
 </p>
 
 <p align="center">
-  <a href="https://speechfield.app"><b>speechfield.app</b></a>
-  &nbsp;·&nbsp; <a href="https://github.com/Archangeloi89/speechfield/releases/latest"><b>Download</b></a>
-  &nbsp;·&nbsp; <a href="#install">Install</a>
-  &nbsp;·&nbsp; <a href="#languages-and-models">Languages and models</a>
-  &nbsp;·&nbsp; <a href="#private-by-design">Privacy</a>
-  &nbsp;·&nbsp; <a href="#license">License</a>
-  &nbsp;·&nbsp; <a href="#support-my-work">Support</a>
+  <a href="https://github.com/Archangeloi89/speechfield/releases/latest"><img src="docs/assets/button-download.png" height="42" alt="Download for Mac"></a>
+  &nbsp;
+  <a href="https://speechfield.app"><img src="docs/assets/button-website.png" height="42" alt="Watch the film on speechfield.app"></a>
 </p>
 
-**Speak, and keep looking around.** Speechfield is a small menu-bar app for the Mac by [Jiri Arion Rose](https://jiriarion.com). Click into a text field, press ⌥ Space and talk. The words appear while you speak, with punctuation, and they keep going to that same field even when you click away to look something up.
+<p align="center">Free, no account. For Macs with Apple silicon, macOS 14 or later.</p>
 
-Speech is recognized on your Mac. There is no account, no subscription and no cloud.
+Speechfield is dictation that runs entirely on your Mac. Click into a text field, press ⌥ Space and talk. The words appear while you speak, with punctuation, and they keep going to that field, whatever you do in the meantime.
 
-<sub>The picture above is an illustration. The one below shows the app's real windows with invented content.</sub>
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/film-anywhere.webp" width="100%" alt="A message window that is being dictated into. In front of it, a list of train arrivals with the pointer on it.">
+      <h3>Go anywhere. Your words stay.</h3>
+      <p>Switch apps, read, look something up. Every word still lands in the field where you began. A thin frame shows you which one.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/film-move.webp" width="100%" alt="The text has moved from a message window into a Notes window.">
+      <h3>Or take them with you.</h3>
+      <p>Click into another field and press the hotkey again. Everything you’ve said moves over.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/film-languages.webp" width="100%" alt="Greetings in fourteen languages circle a window whose text mixes English, Korean, German and Spanish.">
+      <h3>Change languages mid-sentence.</h3>
+      <p>Fourteen languages, from one word to the next. There’s nothing to switch.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/film-voice.webp" width="100%" alt="Two streams of sound reach a window. Only one of them becomes text; the words of the other one fall down.">
+      <h3>It listens to you. Not to Jonas.</h3>
+      <p>Save your voice once, and Speechfield leaves out the other people in the room.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/film-music.webp" width="100%" alt="A record is playing. Its sound falls silent just before it reaches the window, while dictated words keep arriving.">
+      <h3>The music can stay on.</h3>
+      <p>Speechfield leaves out what your Mac is playing. A song, a podcast, a video, even through the speakers.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/film-mac.webp" width="100%" alt="The window with the dictated text on the screen of a laptop.">
+      <h3>It never leaves your Mac.</h3>
+      <p>No cloud, no account, no subscription. What you say becomes text right here.</p>
+    </td>
+  </tr>
+</table>
 
-## At a glance
+## It lives in your menu bar
 
-- **Stays in its field.** The text goes where you started, not to whichever window is in front. A thin frame shows the field.
-- **Starts at once.** The microphone is ready before you press the key, so the first word is not lost.
-- **Two models.** The Neural Engine for speed and low power, and an optional one on the GPU for the best accuracy.
-- **14 languages, freely mixed.** Slip a word or half a sentence from another language into any sentence and keep talking. There is nothing to switch.
-- **Learns your words.** Correct a name in the text, and Speechfield remembers it. Or let your own AI write the whole list.
-- **Only allowed speakers.** Save your voice, and other people in the room are left out.
-- **Recordings to text**, one file or a whole folder, with speakers and times.
-- **Your own shortcut:** a key combination, a mouse button or a button on a remote. Add as many as you like.
+Click the small icon, and one panel opens. That’s the whole app.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/app-dark.webp">
-    <img src="docs/assets/app-light.webp" width="100%" alt="Speechfield's windows. The menu-bar panel with Start dictation, the choice between GPU and Neural Engine, microphone, noise reduction and allowed speakers. Beside it the searchable history, the vocabulary with correct spellings, and the voices that are allowed to dictate.">
+    <img src="docs/assets/app-light.webp" width="100%" alt="A Mac’s screen. Speechfield is a small icon in the menu bar, and its panel hangs open below it: Start dictation, the choice between GPU and Neural Engine, microphone, languages, noise reduction and allowed speakers. Beside it the searchable history, the vocabulary with correct spellings, and the voices that are allowed to dictate.">
   </picture>
+  <br><sub>The app’s real windows, with invented content.</sub>
 </p>
 
-## Dictating
+## And the small things
+
+- **Starts at once.** The microphone is ready before you press the key, so the first word isn’t lost.
+- **Learns your words.** Correct a name in the text, and it’s spelled that way from then on. Or let your own AI write the whole list.
+- **Turns recordings into text.** One file or a whole folder, with speakers and times.
+- **Cleans up.** “Um” and repeated words are left out, unless you want them.
+- **Answers to any key.** A key combination, a mouse button or a button on a remote. Add as many as you like.
+- **Keeps a history.** Every dictation can be searched and copied, on your Mac only.
+
+## Install
+
+You need a Mac with Apple silicon, macOS 14 or later and about 1 GB of free space, or 2.5 GB with the GPU model.
+
+1. Download the **.dmg** from the [latest release](https://github.com/Archangeloi89/speechfield/releases/latest), open it and drag Speechfield onto Applications.
+2. Open it and allow **Microphone** and **Accessibility**. macOS needs the second one to let an app write into other apps.
+3. Speechfield now sits in the **menu bar** at the top right, not in the Dock. Click its icon and wait for “Ready”.
+4. Click into a text field, press **⌥ Space** and talk.
+
+Speechfield is signed with a Developer ID and notarized by Apple. It opens at login and updates itself in a quiet moment, never during a dictation. Both can be turned off in the gear menu.
+
+## How it all works
+
+<details>
+<summary><b>Dictating</b></summary>
+<br>
 
 - **Start and stop** with the same shortcut. Click into another field and press it there, and the dictation moves along.
 - **Return** waits for the last word and its full stop, then sends the message or begins the new line.
 - **Menus don’t interrupt.** While a menu or dialog covers the field, your words wait and then go on in the same place.
 - **Nothing is lost.** If a field cannot take text in the background, the words wait until you click back into it. Every dictation is also in the searchable **History**.
 - **Skip “um” and repeats** gives you clean sentences. Turn it off for a word-for-word record.
-- **Reduce noise and echo** reduces background noise and what your Mac is playing through its sound output, without pausing it. Now and then a few words of a video can still slip in, above all at the start.
+- **Reduce noise and echo** is on from the start. It takes out background noise and whatever your Mac is playing, even through the speakers, and nothing has to be paused. Your first dictation shows Speechfield how loud you are; until then, a few words of a video can slip in.
 
 Speechfield never writes into password fields.
 
-## Names and special terms
+</details>
+
+<details>
+<summary><b>Names and special terms</b></summary>
+<br>
 
 Enter them under **Vocabulary**, or simply correct them in the text after dictating. Unusual names and words you join, such as “speech field” into “Speechfield”, are learned at once. Ordinary words need two corrections, or one click in the window.
 
@@ -58,15 +115,25 @@ Enter them under **Vocabulary**, or simply correct them in the text after dictat
 
 The list syncs between your Macs through your own iCloud Drive.
 
-## Voices
+</details>
+
+<details>
+<summary><b>Voices</b></summary>
+<br>
 
 Read a short text aloud for 15 seconds and turn on **Only allowed speakers**. Save the people around you too: Speechfield then tells you apart more reliably, and leaves them out until you tick their name. The text then appears a little later, because each voice is checked first. The filter is good, not perfect: some words of others can still come through, above all when you speak at the same time.
 
 Saved voices sync between your Macs through your own iCloud Drive. You can turn this off under **Voices**.
 
-## Recordings
+</details>
+
+<details>
+<summary><b>Recordings</b></summary>
+<br>
 
 Choose **Transcribe recordings…** and pick files or a folder. Each recording gets a text file (Markdown) beside it, with speaker names and times. Saved voices are recognized; others are called Speaker 1, Speaker 2 until you name them. Common formats work, including WAV, MP3, M4A, FLAC and AIFF.
+
+</details>
 
 ## Languages and models
 
@@ -78,27 +145,17 @@ German and English are tested in daily use. The other languages come with the mo
 
 Choose what **you speak** in the panel. With one language, short sentences are recognized more reliably, and words from other languages still work. With several, or with **Any**, the language is detected as you speak.
 
-| Used for | Model | Download |
-| :-- | :-- | --: |
-| Neural Engine: fast, low power | [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | 454 MB |
-| Telling voices apart | [Community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) by pyannote | 21 MB |
-| GPU: best accuracy, and recordings (optional) | [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0), 4-bit | 1.4 GB |
+| Used for | Model | Size | Downloaded |
+| :-- | :-- | --: | :-- |
+| Neural Engine: fast, low power | [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | 454 MB | On first launch |
+| Telling voices apart | [Community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) by pyannote | 21 MB | On first launch |
+| GPU: best accuracy, and recordings | [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0), 4-bit | 1.4 GB | Only if you use it |
 
-The app itself is small. On first launch it downloads the first two models from Hugging Face and checks every file.
+The app itself is small. On first launch it downloads the Neural Engine model, which is all you need to dictate, and then the small one for telling voices apart. The GPU model stays away until you choose **GPU** or transcribe a recording. All of them come from Hugging Face, and every file is checked.
 
-The GPU model is worth its size if you mix languages: in [Cohere's own tests](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) of speech mixed with English it makes about half as many mistakes. Click **GPU** to download it, and keep dictating meanwhile. To remove it again, right-click the button.
+The GPU model is worth its size if you mix languages: in [Cohere's own tests](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) of speech mixed with English it makes about half as many mistakes. You can keep dictating while it downloads. To remove it again, right-click the button.
 
 Newer models come with app updates, once they have been tested with Speechfield.
-
-## Install
-
-You need a Mac with Apple silicon, macOS 14 or later and about 1 GB of free space, or 2.5 GB with the GPU model.
-
-1. Download the **.dmg** from the [latest release](https://github.com/Archangeloi89/speechfield/releases/latest), open it and drag Speechfield onto Applications.
-2. Open it and allow **Microphone** and **Accessibility**. macOS needs the second one to let an app write into other apps.
-3. Wait for “Ready”, click into a text field and press **⌥ Space**.
-
-Speechfield is signed with a Developer ID and notarized by Apple. It opens at login and updates itself in a quiet moment, never during a dictation. Both can be turned off in the gear menu.
 
 ## Private by design
 
@@ -114,20 +171,15 @@ Speechfield is signed with a Developer ID and notarized by Apple. It opens at lo
 
 ## Support my work
 
-Speechfield is free, and it stays free. If it saves you some typing, your support keeps the work going: testing, new models, signed builds and what comes next.
+Speechfield is free, and it stays free. If it saves you some typing, you can keep the work going: testing, new models, signed builds and what comes next.
 
-<p align="center">
-  <a href="https://buymeacoffee.com/HsERf62fiZ"><img src="docs/assets/support-button.svg" height="44" alt="Support my work"></a>
+<p>
+  <a href="https://buymeacoffee.com/HsERf62fiZ"><img src="docs/assets/button-coffee.png" height="42" alt="Buy me a coffee"></a>
 </p>
 
-| Way | Good for |
-| :-- | :-- |
-| [Buy Me a Coffee](https://buymeacoffee.com/HsERf62fiZ) | Card or Apple Pay, once or monthly |
-| [PayPal](https://www.paypal.me/JiriArion) | With a PayPal account |
-| [Wise](https://wise.com/pay/me/jiriarionr) | Low fees, many currencies |
-| [Bitcoin](https://lesspull.com/#support) | The address is on the website of my other app, Less Pull |
+By card or Apple Pay, once or monthly. Or use [PayPal](https://www.paypal.me/JiriArion), [Wise](https://wise.com/pay/me/jiriarionr) or [Bitcoin](https://speechfield.app/#support). Every way reaches me directly.
 
-Without money: tell a friend, or [send feedback](https://github.com/Archangeloi89/speechfield/issues) that makes it better.
+Without money: tell a friend, or [tell me what’s missing](https://github.com/Archangeloi89/speechfield/issues). That helps too.
 
 ## Building it yourself
 
