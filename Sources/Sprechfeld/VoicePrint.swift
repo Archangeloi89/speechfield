@@ -20,7 +20,7 @@ actor VoicePrint {
 
     private func ready() async throws -> OfflineDiarizerManager {
         if let manager { return manager }
-        guard Self.isInstalled else { throw Models.Failure("The speaker model is still downloading.") }
+        guard Self.isInstalled else { throw Models.Failure("The voice model is still downloading.") }
         if loading == nil { loading = Task { try await OfflineDiarizerModels.load(from: Self.directory) } }
         let models: OfflineDiarizerModels
         do { models = try await loading!.value } catch { loading = nil; throw error }

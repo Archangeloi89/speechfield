@@ -73,12 +73,16 @@ struct PanelView: View {
                 row("Reduce noise and echo") {
                     Toggle("Reduce noise and echo", isOn: $c.cancelsPlayback).toggleStyle(.switch).controlSize(.mini).tint(tint)
                 }.help("Reduces noise and what this Mac is playing through its sound output.")
-                row("Only allowed speakers") {
-                    Toggle("Only allowed speakers", isOn: Binding(get: { c.onlyAllowed && !voices.allowed.isEmpty }, set: { on in
+                row("Only allowed voices") {
+                    Toggle("Only allowed voices", isOn: Binding(get: { c.onlyAllowed && !voices.allowed.isEmpty }, set: { on in
                         c.onlyAllowed = on
                         if on, voices.allowed.isEmpty { close(); after { c.showVoices() } }
                     })).toggleStyle(.switch).controlSize(.mini).tint(tint)
                 }.help("Leaves out everyone else. Choose who is allowed under Voices. The text appears a little later.")
+                if c.onlyAllowed, !voices.allowed.isEmpty {
+                    Text("Also keeps out music from other devices.\nText appears a little later.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.top, -4)
+                }
                 row("Skip “um” and repeats") { Toggle("Skip “um” and repeats", isOn: $c.clean).toggleStyle(.switch).controlSize(.mini).tint(tint) }
                 ForEach(c.refused, id: \.name) { Text("\($0.name) is used by another app").font(.caption).foregroundStyle(.orange) }
             }
@@ -125,6 +129,8 @@ struct PanelView: View {
                         else { Button("Check for updates…") { close(); Task { await updater.check(manual: true) } }.disabled(updater.isWorking) }
                         Toggle("Update automatically", isOn: $updater.automatic)
                     }
+                    Divider()
+                    Button("Support my work…") { close(); thanks.support() }
                     Divider()
                     Button("Quit Speechfield") { NSApp.terminate(nil) }
                 } label: { Image(systemName: "gearshape") }

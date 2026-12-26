@@ -79,7 +79,7 @@ import Foundation
         states["full"] = nil; percent["full"] = nil; hasFull = Self.isInstalled("full")
     }
     nonisolated static func text(_ part: Part, _ percent: Int) -> String {
-        "Downloading the \(part.name == "full" ? "GPU model" : part.name == "voices" ? "speaker model" : "speech model"): \(percent)% of \(part.size.formatted(.byteCount(style: .file)))"
+        "Downloading the \(part.name == "full" ? "GPU model" : part.name == "voices" ? "voice model" : "speech model"): \(percent)% of \(part.size.formatted(.byteCount(style: .file)))"
     }
     /// What an update has to bring along: the GPU model only where it is in use.
     nonisolated static func needed(_ parts: [Part]) -> [Part] {

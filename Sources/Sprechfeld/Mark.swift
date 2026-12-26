@@ -1,24 +1,30 @@
 import AppKit
 
-/// The app's mark: a text cursor with sound on both sides.
+/// The app's mark: a text cursor with sound on both sides. The same outline as the website's icon, on a grid of 32.
 enum Mark {
-    static func draw(in r: NSRect, color: NSColor) {
-        color.setFill()
-        let u = r.width / 18
-        func bar(_ x: CGFloat, _ h: CGFloat, _ w: CGFloat = 1.7) {
-            NSBezierPath(roundedRect: NSRect(x: r.midX + x * u - w * u / 2, y: r.midY - h * u / 2, width: w * u, height: h * u),
-                         xRadius: w * u / 2, yRadius: w * u / 2).fill()
+    /// `unit` is the size of one grid step.
+    static func draw(at c: NSPoint, unit u: CGFloat, color: NSColor) {
+        func p(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: c.x + x * u, y: c.y + y * u) }
+        let cursor = NSBezierPath()
+        // One continuous shape: the round ends of both serifs, and soft corners where they meet the stem.
+        cursor.move(to: p(-3, 9))
+        cursor.line(to: p(3, 9)); cursor.appendArc(withCenter: p(3, 8), radius: u, startAngle: 90, endAngle: -90, clockwise: true)
+        cursor.line(to: p(2.6, 7)); cursor.appendArc(withCenter: p(2.6, 5.4), radius: 1.6 * u, startAngle: 90, endAngle: 180)
+        cursor.line(to: p(1, -5.4)); cursor.appendArc(withCenter: p(2.6, -5.4), radius: 1.6 * u, startAngle: 180, endAngle: 270)
+        cursor.line(to: p(3, -7)); cursor.appendArc(withCenter: p(3, -8), radius: u, startAngle: 90, endAngle: -90, clockwise: true)
+        cursor.line(to: p(-3, -9)); cursor.appendArc(withCenter: p(-3, -8), radius: u, startAngle: 270, endAngle: 90, clockwise: true)
+        cursor.line(to: p(-2.6, -7)); cursor.appendArc(withCenter: p(-2.6, -5.4), radius: 1.6 * u, startAngle: 270, endAngle: 0)
+        cursor.line(to: p(-1, 5.4)); cursor.appendArc(withCenter: p(-2.6, 5.4), radius: 1.6 * u, startAngle: 0, endAngle: 90)
+        cursor.line(to: p(-3, 7)); cursor.appendArc(withCenter: p(-3, 8), radius: u, startAngle: 270, endAngle: 90, clockwise: true)
+        cursor.close()
+        color.setFill(); cursor.fill()
+        for (x, h) in [(-8.0, 4.0), (-4, 9), (4, 9), (8, 4)] {
+            NSBezierPath(roundedRect: NSRect(origin: p(x - 1, -h / 2), size: NSSize(width: 2 * u, height: h * u)), xRadius: u, yRadius: u).fill()
         }
-        bar(0, 14, 1.6)
-        for y: CGFloat in [-7, 7] {
-            NSBezierPath(roundedRect: NSRect(x: r.midX - 2.4 * u, y: r.midY + (y > 0 ? 5.6 : -7) * u, width: 4.8 * u, height: 1.4 * u),
-                         xRadius: 0.7 * u, yRadius: 0.7 * u).fill()
-        }
-        for s: CGFloat in [-1, 1] { bar(s * 4.4, 7); bar(s * 7.4, 3.4) }
     }
     /// Red while dictating. Not a tinted template: macOS draws those black on a dark menu bar.
     static func menuBar(recording: Bool = false, update: Bool = false) -> NSImage {
-        let i = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { draw(in: $0, color: recording ? .systemRed : .black); if update { (recording ? NSColor.systemRed : .black).setFill(); NSBezierPath(ovalIn: NSRect(x: 13.5, y: 0, width: 4.5, height: 4.5)).fill() }; return true }
+        let i = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { draw(at: NSPoint(x: $0.midX, y: $0.midY), unit: 0.875, color: recording ? .systemRed : .black); if update { (recording ? NSColor.systemRed : .black).setFill(); NSBezierPath(ovalIn: NSRect(x: 13.5, y: 0, width: 4.5, height: 4.5)).fill() }; return true }
         i.isTemplate = !recording; i.accessibilityDescription = update ? "Speechfield, update available" : "Speechfield"; return i
     }
     static func appIcon(_ side: CGFloat) -> NSBitmapImageRep {
@@ -30,7 +36,7 @@ enum Mark {
         let shape = NSBezierPath(roundedRect: box, xRadius: box.width * 0.225, yRadius: box.width * 0.225)
         NSGradient(starting: NSColor(srgbRed: 0.10, green: 0.38, blue: 0.40, alpha: 1),
                    ending: NSColor(srgbRed: 0.05, green: 0.22, blue: 0.27, alpha: 1))!.draw(in: shape, angle: -90)
-        draw(in: box.insetBy(dx: box.width * 0.2, dy: box.width * 0.2), color: NSColor(srgbRed: 0.96, green: 0.97, blue: 0.94, alpha: 1))
+        draw(at: NSPoint(x: box.midX, y: box.midY), unit: box.width / 32, color: NSColor(srgbRed: 0.96, green: 0.97, blue: 0.94, alpha: 1))
         NSGraphicsContext.restoreGraphicsState()
         return rep
     }

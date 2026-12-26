@@ -6,7 +6,7 @@ struct Voice: Codable, Identifiable, Equatable {
     var name: String
     var print: [Float]
     var isMe = false
-    var allowed: Bool?        // may dictate while “Only allowed speakers” is on
+    var allowed: Bool?        // may dictate while “Only allowed voices” is on
     var more: [[Float]]?      // the same voice as other Macs and their microphones hear it
     var changed: Date?        // the newest change wins
     var removed: Bool?        // kept without the voice, so another Mac does not bring it back
@@ -149,7 +149,7 @@ struct Voice: Codable, Identifiable, Equatable {
     private(set) var person: String?
 
     func start(_ person: String? = nil, microphoneUID: String) {
-        guard VoicePrint.isInstalled else { problem = "The speaker model is still downloading. Please try again in a moment."; return }
+        guard VoicePrint.isInstalled else { problem = "The voice model is still downloading. Please try again in a moment."; return }
         self.person = person; problem = nil; speech = []; buffer = AudioBuffer16k()
         microphone.deviceUID = microphoneUID.isEmpty ? nil : microphoneUID
         do { try microphone.start(into: buffer) } catch { problem = error.localizedDescription; return }
@@ -202,7 +202,7 @@ struct VoicesView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(voices.me == nil ? "Teach Speechfield your voice" : "Your voice is saved").fontWeight(.semibold)
-                        Text(enrollment.problem ?? "Takes 15 seconds. Needed for “Only allowed speakers”.").font(.callout).foregroundStyle(enrollment.problem == nil ? Color.secondary : .orange)
+                        Text(enrollment.problem ?? "Takes 15 seconds. Needed for “Only allowed voices”.").font(.callout).foregroundStyle(enrollment.problem == nil ? Color.secondary : .orange)
                     }
                     Spacer()
                     Button(voices.me == nil ? "Record" : "Record again") { enrollment.start(microphoneUID: c.microphoneUID) }.disabled(c.dictating)
@@ -230,7 +230,7 @@ struct VoicesView: View {
                 HStack {
                     Text("Allowed to dictate").fontWeight(.semibold)
                     Spacer()
-                    Toggle("Only allowed speakers", isOn: $c.onlyAllowed).toggleStyle(.switch).controlSize(.mini).disabled(voices.allowed.isEmpty)
+                    Toggle("Only allowed voices", isOn: $c.onlyAllowed).toggleStyle(.switch).controlSize(.mini).disabled(voices.allowed.isEmpty)
                 }
                 ScrollView {
                     ForEach(voices.known) { v in

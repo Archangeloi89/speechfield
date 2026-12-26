@@ -273,7 +273,7 @@ import SwiftUI
     func recordShortcut(main: Bool = false) {
         let a = NSAlert()
         a.messageText = main ? "Press the new main shortcut" : "Press the new shortcut"
-        a.informativeText = "Press a mouse button, any button on your Ulanzi, a function key, or a key together with ⌃ or ⌥."
+        a.informativeText = "Press a mouse button, a media key, a function key, or a key together with ⌃ or ⌥."
         a.addButton(withTitle: "Cancel")
         _ = HotKeys.shared.register([]); RemoteKeys.shared.listen(for: [])
         var done = false, new: Shortcut?
@@ -286,7 +286,7 @@ import SwiftUI
         let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
             guard let s = Shortcut(event: e), !s.isReserved else {
                 if e.keyCode == 53 { return e }
-                a.informativeText = "That key is needed for typing or in other apps. Try a mouse button, a button on your Ulanzi, a function key, or a key with ⌃ or ⌥."
+                a.informativeText = "That key is needed for typing or in other apps. Try a mouse button, a media key, a function key, or a key with ⌃ or ⌥."
                 NSSound.beep(); return nil
             }
             done = true

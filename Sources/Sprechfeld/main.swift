@@ -424,7 +424,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--who") {
     print("\(words.count) words in \(Int(Date().timeIntervalSince(t))) s")
     try JSONSerialization.data(withJSONObject: zip(words, who).map { [$0.text, $0.start, $0.end, $1] as [Any] }).write(to: URL(fileURLWithPath: a[i + 3])); exit(0)
 }
-// Test mode: what "Only allowed speakers" lets through, a line per quarter second.  Speechfield --gate-file <16 kHz wav> <allowed name> <out.txt>
+// Test mode: what "Only allowed voices" lets through, a line per quarter second.  Speechfield --gate-file <16 kHz wav> <allowed name> <out.txt>
 if let i = CommandLine.arguments.firstIndex(of: "--gate-file") {
     let a = CommandLine.arguments, x = try FileTranscriber.samples(URL(fileURLWithPath: a[i + 1])), known = Voices.shared.known
     var gate = VoiceGate(allowed: known.filter { $0.name == a[i + 2] }.flatMap(\.prints), others: a.contains("--alone") ? [] : known.filter { $0.name != a[i + 2] }.flatMap(\.prints)), out: [Float] = []
