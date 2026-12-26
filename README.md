@@ -63,7 +63,7 @@ Click the small icon, and one panel opens. That’s the whole app.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/app-dark.webp">
-    <img src="docs/assets/app-light.webp" width="100%" alt="A Mac’s screen. Speechfield is a small icon in the menu bar, and its panel hangs open below it: Start dictation, the choice between GPU and Neural Engine, microphone, languages, noise reduction and allowed speakers. Beside it the searchable history, the vocabulary with correct spellings, and the voices that are allowed to dictate.">
+    <img src="docs/assets/app-light.webp" width="100%" alt="A Mac’s screen. Speechfield is a small icon in the menu bar, and its panel hangs open below it: Start dictation, the choice between GPU and Neural Engine, microphone, languages, noise reduction and allowed voices, with the note that this also keeps out music from other devices. Beside it the searchable history, the vocabulary with correct spellings, and the voices that are allowed to dictate.">
   </picture>
   <br><sub>The app’s real windows, with invented content.</sub>
 </p>
@@ -99,7 +99,7 @@ Speechfield is signed with a Developer ID and notarized by Apple. It opens at lo
 - **Menus don’t interrupt.** While a menu or dialog covers the field, your words wait and then go on in the same place.
 - **Nothing is lost.** If a field cannot take text in the background, the words wait until you click back into it. Every dictation is also in the searchable **History**.
 - **Skip “um” and repeats** gives you clean sentences. Turn it off for a word-for-word record.
-- **Reduce noise and echo** is on from the start. It takes out background noise and whatever your Mac is playing, even through the speakers, and nothing has to be paused. Your first dictation shows Speechfield how loud you are; until then, a few words of a video can slip in. For music from another device, turn on **Only allowed speakers**.
+- **Reduce noise and echo** is on from the start. It takes out background noise and whatever your Mac is playing, even through the speakers, and nothing has to be paused. Your first dictation shows Speechfield how loud you are; until then, a few words of a video can slip in. For music from another device, turn on **Only allowed voices**.
 
 Speechfield never writes into password fields.
 
@@ -121,7 +121,7 @@ The list syncs between your Macs through your own iCloud Drive.
 <summary><b>Voices</b></summary>
 <br>
 
-Read a short text aloud for 15 seconds and turn on **Only allowed speakers**. Save the people around you too: Speechfield then tells you apart more reliably, and leaves them out until you tick their name. This also keeps out music and podcasts from other devices, such as a phone or a Bluetooth speaker. The text then appears a little later, because each voice is checked first. The filter is good, not perfect: some words of others can still come through, above all when you speak at the same time.
+Read a short text aloud for 15 seconds and turn on **Only allowed voices**. Save the people around you too: Speechfield then tells you apart more reliably, and leaves them out until you tick their name. This also keeps out music and podcasts from other devices, such as a phone or a Bluetooth speaker. The text then appears a little later, because each voice is checked first. The filter is good, not perfect: some words of others can still come through, above all when you speak at the same time.
 
 Saved voices sync between your Macs through your own iCloud Drive. You can turn this off under **Voices**.
 
