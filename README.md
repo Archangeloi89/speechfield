@@ -17,6 +17,12 @@
 
 Speechfield is dictation that runs entirely on your Mac. Click into a text field, press ⌥ Space and talk. The words appear while you speak, with punctuation, and they keep going to that field, whatever you do in the meantime.
 
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=wJ5L1hOqR3Q"><img src="docs/assets/video.webp" width="80%" alt="Watch the video on YouTube: I Waited Years for This Mac Dictation App, So I Built It. 6 minutes."></a>
+  <br>
+  <sub>Watch me use it: six minutes on my own Mac, on YouTube.</sub>
+</p>
+
 <table>
   <tr>
     <td width="50%" valign="top">
