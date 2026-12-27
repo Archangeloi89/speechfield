@@ -32,11 +32,12 @@ final class DictationSession: @unchecked Sendable {
     /// The field and what it held before, for learning from corrections afterwards.
     private(set) var field: FieldTarget?      // writer queue; stable once the session has ended
     private(set) var before = ""
+    private var place: String?                // writer queue
 
     init(target: FieldTarget? = nil) { self.target = target; state.target = target?.appName; state.searching = target == nil }
 
     private func remember(_ f: FieldTarget) {
-        field = f; before = f.text ?? ""
+        field = f; before = f.text ?? ""; place = f.place
         let pid = f.pid
         DispatchQueue.global(qos: .utility).async {
             let seen = ScreenText.read(pid: pid)
@@ -86,15 +87,37 @@ final class DictationSession: @unchecked Sendable {
     /// False when this is the field already in use.
     func move(to f: FieldTarget) -> Bool {
         writer.sync {
-            guard let old = target, !cancelled, !CFEqual(old.element, f.element) else { return false }
+            guard let old = target, !cancelled else { return false }
             // Web pages sometimes rebuild their field, so the same words in the same app mean the same field.
-            if old.pid == f.pid, !written.isEmpty, f.text?.contains(written.trimmingCharacters(in: .whitespacesAndNewlines)) == true { return false }
-            target = f; state.target = f.appName
-            outbox = transcript; started = false; written = ""; lastSeen = ""; awaySince = nil; state.lost = false; returned = nil
-            remember(f); log?("moved to \(f.appName)")
+            let same = CFEqual(old.element, f.element) || old.pid == f.pid && !written.isEmpty && f.text?.contains(written.trimmingCharacters(in: .whitespacesAndNewlines)) == true
+            if same {
+                guard state.lost else { return false }
+                if started, isOurs(f) { target = f; field = f; back(); return true }
+            }
+            restart(in: f); log?("moved to \(f.appName)")
             return true
         }
     }
+    /// Everything said so far is written again, into this field.
+    private func restart(in f: FieldTarget) {
+        target = f; state.target = f.appName
+        outbox = transcript; started = false; written = ""; lastSeen = ""; returned = nil; back()
+        remember(f)
+    }
+
+    /// The user clicked somewhere. While our field is missing, a click into the same field of the same page means: go on here.
+    func clicked() { writer.async { if self.state.lost { self.clickedAt = Date(); self.nextRead = .distantPast } } }
+    private var clickedAt: Date?              // writer queue
+    private var wantsBack: Bool { clickedAt.map { Date().timeIntervalSince($0) < 4 } ?? false }
+    /// The field is there again, but empty: the app has dropped our words. They are written again.
+    private func comeBack() {
+        guard wantsBack, awaySince != nil, !cancelled, let old = target, let place, case .field(let f) = FieldTarget.current(pid: old.pid), f.place == place else { return }
+        clickedAt = nil; restart(in: f); log?("back in the field after a click, all words written again")
+    }
+
+    /// Stop, and do not wait for a missing field. The words stay in the history.
+    func stopForGood() { writer.async { self.leaves = true }; stopListening() }
+    private var leaves = false                // writer queue
 
     func stopListening() { audio.finish(); writer.async { self.state.listening = false; self.publish() } }
     /// Gives up on undelivered text; the caller can still copy the transcript.
@@ -150,25 +173,27 @@ final class DictationSession: @unchecked Sendable {
     private func look() {
         guard let old = target, !cancelled else { return }
         if holdsOurWords(old) { return back() }
-        if !old.stillExists, case .field(let f) = FieldTarget.current(pid: old.pid), isOurs(f) {
+        // Some apps keep the old field as an empty shell, so whether it still exists says little.
+        if case .field(let f) = FieldTarget.current(pid: old.pid), !CFEqual(f.element, old.element), started || !old.stillExists, isOurs(f) {
             target = f; field = f; log?("the field came back"); return back()
         }
         if awaySince == nil { awaySince = Date(); nextRead = Date().addingTimeInterval(0.4); log?("the field is gone, still listening (there: \(old.stillExists), \(Learner.words(old.text ?? "").count) of \(Learner.words(written).count) words)") }
         let gone = Date().timeIntervalSince(awaySince!)
         if gone > 1.2, !state.lost { state.lost = true }
         // A message sent with the mouse shows up on the page within a few seconds.
-        guard started, !reading, !lastSeen.isEmpty, gone < 30, Date() > nextRead, !FieldTarget.isInMenu(old.pid) else { return }
+        guard started, !reading, !lastSeen.isEmpty, gone < 30 || wantsBack, Date() > nextRead, !FieldTarget.isInMenu(old.pid) else { return }
         reading = true
         let text = lastSeen, since = awaySince
         DispatchQueue.global(qos: .userInitiated).async {
             let found = Self.isMessage(text, on: ScreenText.read(pid: old.pid, seconds: 1.5, fields: false))
             self.writer.async {
                 self.reading = false; self.nextRead = Date().addingTimeInterval(gone < 5 ? 0.7 : 3)
-                if found, self.awaySince == since, since != nil { self.seenOnPage = true }
+                guard self.awaySince == since, since != nil else { return }
+                if found { self.seenOnPage = true } else { self.comeBack() }
             }
         }
     }
-    private func back() { awaySince = nil; seenOnPage = false; state.lost = false }
+    private func back() { awaySince = nil; clickedAt = nil; seenOnPage = false; state.lost = false }
 
     private func holdsOurWords(_ f: FieldTarget) -> Bool {
         guard f.stillExists else { return false }
@@ -208,7 +233,7 @@ final class DictationSession: @unchecked Sendable {
     }
 
     /// How a dictation ended that nobody stopped. Main thread.
-    enum Ending { case returnKey, page }
+    enum Ending { case returnKey, page, kept }
     private(set) var ending: Ending?
 
     /// Words still on their way belong to the sent message. They stay in the history, not in the empty field.
@@ -241,9 +266,12 @@ final class DictationSession: @unchecked Sendable {
     }
 
     private func finished() -> Bool {
-        guard cancelled || (transcribed && (outbox.isEmpty || failure != nil)) else { return false }
-        let t = transcript.trimmingCharacters(in: .newlines), f = failure, written = !cancelled && f == nil
+        let kept = transcribed && state.lost && (leaves || outbox.isEmpty)
+        guard cancelled || kept || (transcribed && (outbox.isEmpty || failure != nil)) else { return false }
+        let t = transcript.trimmingCharacters(in: .newlines), f = failure, written = !cancelled && !kept && f == nil
+        if kept { cancelled = true }
         DispatchQueue.main.async {
+            if kept { self.ending = .kept }
             Vocabulary.shared.see("")
             if written, let field = self.field { Learner.shared.watch(field, transcript: t, before: self.before) }
             self.onEnd?(t, f)

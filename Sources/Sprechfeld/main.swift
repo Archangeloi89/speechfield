@@ -45,6 +45,9 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
             if case .field(let f) = FieldTarget.current(pid: pid) { print("move: \(session.move(to: f)), again: \(session.move(to: f))") } else { print("move: no field") }
         }
     }
+    for c in args.indices where args[c] == "--click" || args[c] == "--leave" {
+        DispatchQueue.global().asyncAfter(deadline: .now() + Double(args[c + 1])!) { print(args[c]); args[c] == "--click" ? session.clicked() : session.stopForGood() }
+    }
     if let r = args.firstIndex(of: "--return"), let at = Double(args[r + 1]) {
         DispatchQueue.global().asyncAfter(deadline: .now() + at) { print("Return pressed"); session.returnPressed(held: true, args.contains("--shift") ? .maskShift : []) }
     }

@@ -74,6 +74,22 @@ final class FieldTarget {
         return .field(FieldTarget(element: e, pid: pid))
     }
 
+    /// Which field this is, also after the app has built it anew: the same kind of field on the same page. Claude shows its
+    /// conversation in the page's address. Nil where an app says too little to be sure.
+    private(set) lazy var place: String? = {
+        func text(_ e: AXUIElement, _ n: String) -> String { (Self.value(e, n) as? String) ?? (Self.value(e, n) as? [String])?.joined(separator: " ") ?? "" }
+        let kind = [kAXRoleAttribute, "AXDOMIdentifier", kAXDescriptionAttribute, kAXTitleAttribute].map { text(element, $0) }
+        var e = element
+        for _ in 0..<60 {
+            guard let p = Self.value(e, kAXParentAttribute), CFGetTypeID(p) == AXUIElementGetTypeID() else { return nil }
+            e = (p as! AXUIElement)
+            guard text(e, kAXRoleAttribute) == "AXWebArea" else { continue }
+            guard let u = Self.value(e, kAXURLAttribute) as? URL else { return nil }
+            return (kind + [u.host ?? "", u.path]).joined(separator: "|")
+        }
+        return nil
+    }()
+
     static let textRoles = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
 
     /// The page of the document window in front, in Word.

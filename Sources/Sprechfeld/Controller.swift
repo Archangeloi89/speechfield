@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import OSLog
 import ServiceManagement
 import SwiftUI
 
@@ -177,13 +178,16 @@ import SwiftUI
         s.onEnd = { [weak self, weak s] text, error in
             MainActor.assumeIsolated {
                 guard let self, self.session === s else { return }
+                if let m = self.clicks { NSEvent.removeMonitor(m); self.clicks = nil }
                 self.microphone.stop(); self.levelTimer?.invalidate(); self.session = nil; self.dictating = false
                 self.outline.follow(nil)
                 if error == nil, !text.isEmpty { Thanks.shared.dictated() }
                 self.returnKey?.stop(); self.returnKey = nil
                 if let error = error as? DictationSession.PasswordField { self.overlay.notice(error.localizedDescription) }
                 else if let error { self.overlay.notice("Dictation stopped: \(error.localizedDescription)", seconds: 8) }
-                else if let ending = s?.ending {
+                else if s?.ending == .kept {
+                    self.overlay.notice("Stopped. Your words are in the history.", seconds: 8, button: "Copy") { [weak self] in self?.copyLast(); self?.overlay.close() }
+                } else if let ending = s?.ending {
                     // Nobody pressed stop, so it must not pass unnoticed.
                     self.overlay.notice("Message sent, dictation ended", seconds: ending == .page ? 5 : 2.5)
                     if ending == .page { NSSound(named: "Tink")?.play() }
@@ -193,6 +197,9 @@ import SwiftUI
         levelTimer = .scheduledTimer(withTimeInterval: 0.09, repeats: true) { [weak self, weak s] _ in
             MainActor.assumeIsolated { self?.overlay.model.push(s?.audio.level ?? 0) }
         }
+        // What happened to the field, never what was said: `log show --predicate 'subsystem == "com.jirirose.sprechfeld"'`
+        s.log = { if !$0.hasPrefix("commit") { Self.diary.notice("\($0, privacy: .public)") } }
+        clicks = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak s] _ in s?.clicked() }
         // Return first completes the text, then sends it.
         let key = ReturnKey { [weak s] flags in s?.returnPressed(held: true, flags) }
         if key.start() { returnKey = key }
@@ -202,9 +209,12 @@ import SwiftUI
         DispatchQueue.main.async { self.refresh() }
     }
 
+    private var clicks: Any?
+    private static let diary = Logger(subsystem: "com.jirirose.sprechfeld", category: "dictation")
     private func overlayButton() {
         guard let session else { return overlay.close() }
-        if dictating { toggle() } else { session.abandon() }
+        if dictating, overlay.model.state.lost { microphone.stop(); session.stopForGood(); dictating = false }
+        else if dictating { toggle() } else if overlay.model.state.lost { session.stopForGood() } else { session.abandon() }
     }
 
     func copyLast() { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(lastTranscript, forType: .string) }
