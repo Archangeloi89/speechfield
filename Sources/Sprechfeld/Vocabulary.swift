@@ -23,6 +23,8 @@ struct Term: Equatable, Identifiable {
     private var screen = "", screenWords: [String] = [], nearby: [String: String?] = [:]
     private var rules: [(NSRegularExpression, String)] = []
     private var dictionaryWords: [String: Bool] = [:]
+    /// Single words of the vocabulary, ready to compare, and what was found for words heard before. The same sentence comes by several times a second.
+    private var singles: [(word: String, lower: String, sound: String)] = [], meant: [String: String?] = [:]
     private nonisolated static let disk = DispatchQueue(label: "sprechfeld.vocabulary")
 
     private nonisolated static var cloud: URL? {
@@ -36,10 +38,11 @@ struct Term: Equatable, Identifiable {
         return cloud ?? local
     }
     var isSynced: Bool { Self.cloud != nil }
+    nonisolated static var path: String { (file.path as NSString).abbreviatingWithTildeInPath }
 
     nonisolated static func parse(_ s: String) -> [Term] {
         var out: [Term] = []
-        for l in s.split(whereSeparator: \.isNewline).map({ $0.trimmingCharacters(in: .whitespaces) }) where !l.isEmpty && !l.hasPrefix("#") {
+        for l in s.split(whereSeparator: \.isNewline).map({ $0.trimmingCharacters(in: .whitespaces) }) where !l.isEmpty && !l.hasPrefix("#") && !l.hasPrefix("```") {
             let p = l.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
             guard var w = p.first, !w.isEmpty else { continue }
             let mark = w.hasPrefix("! ") || w.hasPrefix("~ ") ? w.removeFirst() : " "
@@ -89,9 +92,17 @@ struct Term: Equatable, Identifiable {
     func reload() { change { _ in false } }
     func save(_ t: Term, replacing old: String? = nil) {
         change { l in
-            if let i = l.firstIndex(where: { $0.word == old ?? t.word && ($0.rejected || old != nil) }) { l[i] = t } else { Self.merge(t, into: &l) }
-            return true
+            Self.put(t, in: &l, replacing: old); return true
         }
+    }
+    /// An edited word takes the place of the old one, also with a new spelling. If that spelling has an entry already, the two become one.
+    nonisolated static func put(_ t: Term, in l: inout [Term], replacing old: String?) {
+        guard let i = l.firstIndex(where: { $0.word == old ?? t.word && ($0.rejected || old != nil) }) else { return merge(t, into: &l) }
+        var t = t
+        if let k = l.firstIndex(where: { $0.word == t.word }), k != i {
+            t.heardAs += l[k].heardAs.filter { !t.heardAs.contains($0) }
+            l[i] = t; l.remove(at: k)
+        } else { l[i] = t }
     }
     func remove(_ word: String) {
         change { l in
@@ -163,6 +174,7 @@ struct Term: Equatable, Identifiable {
             .compactMap { heard, word in
                 Self.pattern(heard).map { ($0, word) }
             }
+        singles = terms.map(\.word).filter { $0.count >= 5 && !$0.contains(" ") }.map { ($0, $0.lowercased(), Self.sound($0)) }; meant = [:]
     }
 
     private static func pattern(_ heard: String) -> NSRegularExpression? {
@@ -210,17 +222,28 @@ struct Term: Equatable, Identifiable {
         for (r, word) in rules {
             out = r.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: NSRegularExpression.escapedTemplate(for: word))
         }
-        let singles = terms.map(\.word).filter { $0.count >= 5 && !$0.contains(" ") }
         guard !singles.isEmpty else { return out }
         return out.split(separator: " ", omittingEmptySubsequences: false).map { piece in
             let w = piece.trimmingCharacters(in: .punctuationCharacters)
-            guard w.count >= 4, !singles.contains(w) else { return String(piece) }
-            if let same = singles.first(where: { Self.sound($0) == Self.sound(w) }) { return piece.replacingOccurrences(of: w, with: same) }
-            guard
-                  let best = singles.map({ ($0, Self.distance(w.lowercased(), $0.lowercased())) }).min(by: { $0.1 < $1.1 }),
-                  best.1 <= max(1, best.0.count / 4), !isRealWord(w) else { return String(piece) }
-            return piece.replacingOccurrences(of: w, with: best.0)
+            guard w.count >= 4, let word = single(w) else { return String(piece) }
+            return piece.replacingOccurrences(of: w, with: word)
         }.joined(separator: " ")
+    }
+    /// The vocabulary word that a heard word was meant to be.
+    private func single(_ w: String) -> String? {
+        if let known = meant[w] { return known }
+        func find() -> String? {
+            guard !singles.contains(where: { $0.word == w }) else { return nil }
+            let sound = Self.sound(w), lower = w.lowercased()
+            if let same = singles.first(where: { $0.sound == sound }) { return same.word }
+            guard let best = singles.map({ ($0.word, Self.distance(lower, $0.lower)) }).min(by: { $0.1 < $1.1 }),
+                  best.1 <= max(1, best.0.count / 4), !isRealWord(w) else { return nil }
+            return best.0
+        }
+        let found = find()
+        if meant.count > 5000 { meant = [:] }
+        meant[w] = .some(found)
+        return found
     }
 
     /// Word by word, keeping times. A term that replaces several words spans all of them.
@@ -282,6 +305,7 @@ struct VocabularyView: View {
     @ObservedObject var learner = Learner.shared
     @State private var word = ""
     @State private var heard = ""
+    @State private var editing: String?      // the entry being edited, by its spelling before the edit
     @FocusState private var inWord: Bool
     @State private var note: String?
     @State var offer: [Term]?
@@ -291,7 +315,8 @@ struct VocabularyView: View {
             HStack(spacing: 8) {
                 TextField("Correct spelling", text: $word).focused($inWord)
                 TextField("Heard as (optional)", text: $heard)
-                Button("Add", action: add).keyboardShortcut(.defaultAction).disabled(clean(word).isEmpty)
+                if editing != nil { Button("Cancel", action: clear).keyboardShortcut(.cancelAction) }
+                Button(editing == nil ? "Add" : "Save", action: add).keyboardShortcut(.defaultAction).disabled(clean(word).isEmpty)
             }.textFieldStyle(.roundedBorder)
             if let offer {
                 WordListOffer(terms: offer, add: { v.add($0); self.offer = nil }, cancel: { self.offer = nil })
@@ -325,9 +350,9 @@ struct VocabularyView: View {
                             if !t.heardAs.isEmpty { Text("Heard as " + t.heardAs.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary) }
                         }
                         Spacer()
-                        Button { word = t.word; heard = t.heardAs.joined(separator: ", "); inWord = true } label: { Image(systemName: "pencil") }
+                        Button { editing = t.word; word = t.word; heard = t.heardAs.joined(separator: ", "); inWord = true } label: { Image(systemName: "pencil") }
                             .accessibilityLabel("Edit \(t.word)")
-                        Button { v.remove(t.word) } label: { Image(systemName: "trash") }.accessibilityLabel("Remove \(t.word)")
+                        Button { v.remove(t.word); if editing == t.word { clear() } } label: { Image(systemName: "trash") }.accessibilityLabel("Remove \(t.word)")
                     }.buttonStyle(.borderless).padding(.vertical, 2)
                     }
                 }.listStyle(.inset).clipShape(RoundedRectangle(cornerRadius: 8))
@@ -336,12 +361,12 @@ struct VocabularyView: View {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Let your AI fill this")
-                        Text(note ?? "Send it the prompt, copy its answer, paste it here.").font(.caption).foregroundStyle(.secondary)
+                        Text(note ?? "Send it the prompt. It fills the file itself or gives you a list to paste.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
                     Button("Copy prompt") {
                         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(WordList.prompt(), forType: .string)
-                        note = "Copied. Send it to your AI, then copy its answer."
+                        note = "Copied. Send it to your AI. If it answers with a list, copy that and paste it here."
                     }
                     // Apple's own button, so macOS does not ask for permission to read the clipboard.
                     PasteButton(payloadType: String.self) { s in
@@ -358,12 +383,15 @@ struct VocabularyView: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(18).frame(minWidth: 440, minHeight: 360).onAppear { inWord = true }
+        // An AI or another Mac may have changed the file in the meantime.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in v.reload() }
     }
     private func clean(_ s: String) -> String { s.replacingOccurrences(of: "=", with: " ").trimmingCharacters(in: .whitespacesAndNewlines) }
     private func add() {
         let w = clean(word); guard !w.isEmpty else { return }
         let h = clean(heard).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        v.save(Term(word: w, heardAs: h), replacing: v.terms.contains { $0.word == w } ? w : nil)
-        word = ""; heard = ""; inWord = true
+        v.save(Term(word: w, heardAs: h), replacing: editing ?? (v.terms.contains { $0.word == w } ? w : nil))
+        clear()
     }
+    private func clear() { editing = nil; word = ""; heard = ""; inWord = true }
 }

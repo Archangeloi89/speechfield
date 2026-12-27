@@ -26,7 +26,16 @@ struct WordCommitter {
         for n in stride(from: min(written.count, h.count), to: 0, by: -1) where Array(h.prefix(n)) == Array(written.suffix(n)) {
             return raw.dropFirst(n).joined(separator: " ")
         }
+        // The second reading may spell the last word a little differently, or begin in the middle of an earlier one.
+        if let last = written.last {
+            for i in 0..<min(h.count, written.count + 1) where isLike(h[i], last) && (i == 0 || written.count < 2 || isLike(h[i - 1], written[written.count - 2])) {
+                return raw.dropFirst(i + 1).joined(separator: " ")
+            }
+        }
         return text
+    }
+    private static func isLike(_ a: String, _ b: String) -> Bool {
+        a == b || min(a.count, b.count) >= 4 && Vocabulary.distance(a, b) <= max(a.count, b.count) / 3
     }
     private static func split(_ w: String) -> (core: String, tail: String) {
         var core = Substring(w)

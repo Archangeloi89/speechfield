@@ -73,6 +73,37 @@ if let i = CommandLine.arguments.firstIndex(of: "--learn-from") {
     exit(0)
 }
 
+// Test mode: the prompt for the user's own AI.
+if CommandLine.arguments.contains("--prompt") { print(WordList.prompt()); exit(0) }
+// Test mode: a stretch that is read a second time must not write its first words again.
+if CommandLine.arguments.contains("--test-again") {
+    func check(_ written: String, _ text: String, _ want: String) {
+        let got = WordCommitter.dropping(WordCommitter.words(written).map(WordCommitter.norm), from: text)
+        print(got == want ? "ok   " : "FAIL ", "…\(written) + \(text) =>", got)
+    }
+    check("that triggered the process", "Process.", ""); check("that triggered the process", "the process. At that moment", "At that moment")
+    check("that triggered the process", "Good the process. At that", "At that"); check("for other applications", "Application.", "")
+    check("for other applications", "applications. The next one", "The next one"); check("we go home", "Then we stay.", "Then we stay.")
+    check("it is", "It was fine.", "It was fine."); check("no proper dugout at all", "At all. He walked up", "He walked up")
+    check("", "Hello there.", "Hello there."); check("das ist gut", "Gut. Gut, dann weiter", "Gut, dann weiter")
+    exit(0)
+}
+// Test mode: editing words in the vocabulary.
+if CommandLine.arguments.contains("--test-edit") {
+    func check(_ name: String, _ t: Term, _ old: String?, _ want: [String]) {
+        var l = Vocabulary.parse("Vorsaint = for saint\nTAIS = tice\n! Foo\nUlanzi"); Vocabulary.put(t, in: &l, replacing: old)
+        print(l.map(\.line) == want ? "ok   " : "FAIL ", name, l.map(\.line))
+    }
+    check("new spelling", Term(word: "Vorssaint", heardAs: ["for saint"]), "Vorsaint", ["Vorssaint = for saint", "TAIS = tice", "! Foo", "Ulanzi"])
+    check("only heard as", Term(word: "Vorsaint", heardAs: ["four"]), "Vorsaint", ["Vorsaint = four", "TAIS = tice", "! Foo", "Ulanzi"])
+    check("capital letter", Term(word: "Tais", heardAs: ["tice"]), "TAIS", ["Vorsaint = for saint", "Tais = tice", "! Foo", "Ulanzi"])
+    check("into an existing one", Term(word: "TAIS", heardAs: ["thais"]), "Ulanzi", ["Vorsaint = for saint", "! Foo", "TAIS = thais, tice"])
+    check("into a removed one", Term(word: "Foo", heardAs: []), "Ulanzi", ["Vorsaint = for saint", "TAIS = tice", "Foo"])
+    check("a removed one again", Term(word: "Foo", heardAs: []), nil, ["Vorsaint = for saint", "TAIS = tice", "Foo", "Ulanzi"])
+    check("a new one", Term(word: "Bar", heardAs: []), nil, ["Vorsaint = for saint", "TAIS = tice", "! Foo", "Ulanzi", "Bar"])
+    exit(0)
+}
+
 // Test mode: when the question for support comes, day by day.  Speechfield --thanks
 if CommandLine.arguments.contains("--thanks") {
     let start = Date(), suite = "sprechfeld-thanks-test"

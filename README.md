@@ -149,7 +149,7 @@ Speechfield never writes into password fields.
 
 Enter them under **Vocabulary**, or simply correct them in the text after dictating. Unusual names and words you join, such as “speech field” into “Speechfield”, are learned at once. Ordinary words need two corrections, or one click in the window.
 
-**Let your AI fill it.** Your AI assistant may already know the names in your life and work. Click **Copy prompt**, send it to your assistant, copy its answer and click **Paste**. You choose which words to keep. Speechfield itself sends nothing.
+**Let your AI fill it.** Your AI assistant may already know the names in your life and work. Click **Copy prompt** and send it to your assistant. If it can edit files on your Mac, it adds the words itself: the vocabulary is a plain text file in your iCloud Drive, `Speechfield/Vocabulary.txt`. Otherwise copy its answer, click **Paste** and choose which words to keep. Speechfield itself sends nothing.
 
 The list syncs between your Macs through your own iCloud Drive.
 

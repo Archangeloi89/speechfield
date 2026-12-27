@@ -13,7 +13,7 @@ final class DictationSession: @unchecked Sendable {
 
     let id = UUID()
     let audio = AudioBuffer16k()
-    private let writer = DispatchQueue(label: "sprechfeld.writer")
+    private let writer = DispatchQueue(label: "sprechfeld.writer", qos: .userInitiated)
     private var target: FieldTarget?          // writer queue
     private var outbox = ""                   // writer queue
     private var started = false               // writer queue

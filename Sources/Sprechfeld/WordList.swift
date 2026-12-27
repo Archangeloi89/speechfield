@@ -17,7 +17,7 @@ import SwiftUI
 
         Leave out ordinary words, and anything secret such as passwords, addresses or numbers. Don't invent names. Up to 150 words, the most useful first.
 
-        Answer with one code block and one word per line, written exactly as it should be spelled. If you can guess how it is misheard, add that after an equals sign, separated by commas:
+        One word per line, written exactly as it should be spelled. If you can guess how it is misheard, add that after an equals sign, separated by commas:
 
         ```
         Speechfield = speech field, speech shield
@@ -26,6 +26,12 @@ import SwiftUI
         ```
 
         Never list as misheard an ordinary word I could really mean. For Claude, don't write cloud: every cloud would turn into Claude. No numbering, no comments. The three lines above are only examples.
+
+        If you can edit files on my Mac, add the words yourself, to this text file:
+        \(Vocabulary.path)
+        Read it first; if it is missing, create it. Put new words at the end, and add new misheard forms to the line of a word that is already there. Change nothing else: a line that begins with ~ was learned from my corrections, and one that begins with ! is a word I removed, so never add that one again. Speechfield reads the file each time I start to dictate\(Vocabulary.shared.isSynced ? ", and iCloud Drive brings it to my other Macs" : ""). Then tell me briefly what you added.
+
+        If you can't, answer with the list in one code block. I will paste it into Speechfield.
         """
     }
 

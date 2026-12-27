@@ -100,7 +100,8 @@ actor LiveTranscriber {
         var held: [Float] = []            // the last second of a pause, in case speech follows
         var resting = false               // everything said is written
         var paused = 0                    // samples of the pause that were left out of the window
-        var changedAt = 0, loudAtChange = 0   // where in the window the words last changed
+        var changedAt = 0, clearAtChange = 0  // where in the window the words last changed
+        var loudBefore = 0, clearBefore = 0   // what was heard before this window began
         var written: [String] = []        // the last words before a stretch that is read again
         var flush = false                 // write everything said so far, then go on
         while true {
@@ -122,14 +123,22 @@ actor LiveTranscriber {
                     // After a pause the next words get a window of their own; models tend to skip speech after a long gap.
                     let commit = committer.update(lastText, settled: true, closing: true, final: false)
                     onUpdate(Update(commit: commit, tentative: ""))
-                    window = []; seen = 0; unchanged = 0; lastWords = []; lastText = ""; paused = 0; changedAt = 0; loudAtChange = ear.loud
+                    window = []; seen = 0; unchanged = 0; lastWords = []; lastText = ""; paused = 0; changedAt = 0; clearAtChange = ear.clear; loudBefore = ear.loud; clearBefore = ear.clear
                     continue
                 }
             } else {
                 paused = 0
                 window += held + fresh; held = []; resting = false }
-            if !finished && !flush && window.count - seen < step {
-                try await Task.sleep(for: .milliseconds(40)); continue
+            if !finished && !flush {
+                // The sentence is over as soon as it is quiet: it is read once more, right away, and when two readings agree, its last words are written.
+                let end = window.count - ear.hush, whole = end > 0 && seen >= end + rate / 5
+                // Words from noise alone have to last longer, so something must have been heard.
+                if whole, unchanged > 0, ear.hush >= rate / 2, ear.clear - clearBefore >= rate / 5, !committer.tentative.isEmpty {
+                    onUpdate(Update(commit: committer.update(lastText, settled: true, closing: false, final: false), tentative: ""))
+                }
+                if window.count - seen < step, whole && (unchanged > 0 || window.count - seen < rate / 8) || end <= 0 || ear.hush < rate / 5 {
+                    try await Task.sleep(for: .milliseconds(20)); continue
+                }
             }
             // Never drop audio: a backlog (such as during model loading) is split into windows.
             var rest: [Float] = []
@@ -138,20 +147,26 @@ actor LiveTranscriber {
                 let cut = Self.quietest(window, from: rate * 24, to: cap)
                 rest = Array(window[cut...]); window = Array(window[..<cut])
             }
-            let text = resting ? lastText : window.count < rate / 5 || lastWords.isEmpty && Self.isDigitalSilence(window) ? "" : WordCommitter.dropping(written, from: try await read(window))
+            // From a breath, a click or the last trace of a word the models make "Thank you", "Okay" or some similar word.
+            let trace = ear.clear - clearBefore < rate * 4 / 25 && ear.loud - loudBefore < rate * 4 / 5
+            let text = resting ? lastText : trace || window.count < rate / 5 || lastWords.isEmpty && Self.isDigitalSilence(window) ? "" : WordCommitter.dropping(written, from: try await read(window))
             var again: [String] = []
             let words = WordCommitter.words(text).map(WordCommitter.norm)
-            if words != lastWords { changedAt = window.count; loudAtChange = ear.loud }
+            if words != lastWords { changedAt = window.count; clearAtChange = ear.clear }
             // Speech is audible but no words come: the model skipped it, so that part is read again by itself.
-            else if rest.isEmpty, !words.isEmpty, ear.loud - loudAtChange > rate * 8 / 5, changedAt < window.count {
-                rest = Array(window[max(0, changedAt - rate / 10)...]); rescues += 1; again = words.suffix(4)
+            else if rest.isEmpty, !words.isEmpty, ear.clear - clearAtChange > rate * 8 / 5, changedAt < window.count {
+                rest = Array(window[Self.wordStart(window, before: changedAt)...]); rescues += 1; again = words.suffix(8)
+            }
+            unchanged = words == lastWords ? unchanged + window.count - seen : 0
+            let settled = unchanged >= rate * 4 / 5
+            let long = window.count > rate * 20 && settled || window.count > rate * 26 && unchanged >= step
+            // The next word may just be beginning. What is audible but not yet read moves on to the next window.
+            if long, rest.isEmpty, !words.isEmpty, ear.hush < rate / 5, !(finished || flush) {
+                rest = Array(window[Self.wordStart(window, before: changedAt)...]); again = words.suffix(8)
             }
             let forced = !rest.isEmpty
             let last = finished && !forced, complete = (finished || flush) && !forced
-            unchanged = words == lastWords ? unchanged + window.count - seen : 0
             lastWords = words; lastText = text; seen = window.count
-            let settled = unchanged >= rate * 4 / 5
-            let long = window.count > rate * 20 && settled || window.count > rate * 26 && unchanged >= step
             let closing = complete || forced || (long && !words.isEmpty)
             let commit = committer.update(text, settled: settled, closing: closing, final: complete)
             onUpdate(Update(commit: commit, tentative: committer.tentative, complete: complete))
@@ -159,7 +174,9 @@ actor LiveTranscriber {
             resting = settled && !words.isEmpty || words.isEmpty && ear.quiet > rate * 3 / 5
             if complete { flush = false }
             if closing {
-                written = again; window = rest; seen = 0; unchanged = 0; lastWords = []; lastText = ""; changedAt = 0; loudAtChange = ear.loud; if !rest.isEmpty { resting = false }
+                if resting, ear.hush >= rate / 5 { held = window.suffix(rate / 5) }
+                written = again; window = rest; seen = 0; unchanged = 0; lastWords = []; lastText = ""; changedAt = 0; clearAtChange = ear.clear; loudBefore = ear.loud - rest.count; clearBefore = ear.clear - rest.count
+                if !rest.isEmpty { resting = false }
             } else if words.isEmpty, window.count > rate * 3 {
                 window = Array(window.suffix(rate)); seen = window.count; changedAt = min(changedAt, seen)
             }
@@ -168,6 +185,13 @@ actor LiveTranscriber {
 
     /// Only true silence skips the model; anything a microphone could have picked up is read.
     private static func isDigitalSilence(_ x: [Float]) -> Bool { vDSP.maximumMagnitude(x) <= 0.0008 }
+
+    /// A gap shortly before `at`. The last word was often recognized before it was over, so a second reading begins
+    /// ahead of it: from the end of a word alone the models make another word.
+    private static func wordStart(_ x: [Float], before at: Int) -> Int {
+        let to = min(at, x.count) - 1600, from = max(0, to - 16000 * 7 / 5)
+        return to - from < 3200 ? from : max(0, quietest(x, from: from, to: to))
+    }
 
     private static func quietest(_ x: [Float], from: Int, to: Int) -> Int {
         let n = 1600
@@ -185,6 +209,9 @@ struct Ear {
     private var floor: Float = 0.0005, run = 0, rest: [Float] = []
     private(set) var loud = 0                 // samples of sound so far
     private(set) var quiet = 0                // samples since the last sound
+    /// The same for sounds about as loud as the voice so far. Breaths, clicks and typing are mostly far below it.
+    private(set) var clear = 0, hush = 0
+    private var voice: Float = 0
     mutating func hears(_ x: [Float]) -> Bool {
         rest += x
         var heard = false, i = 0
@@ -192,6 +219,8 @@ struct Ear {
             let level = rest.withUnsafeBufferPointer { vDSP.rootMeanSquare($0[i..<(i + 320)]) }; i += 320
             if level > max(0.0012, floor * 2.5) { run += 1 } else { run = 0 }
             if run >= 2 { heard = true; quiet = 0; loud += 320 } else { quiet += 320 }
+            if level > voice { voice += (level - voice) * 0.2 } else if run >= 2 { voice *= 0.9995 }
+            if run >= 2, level > voice * 0.1 { clear += 320; hush = 0 } else { hush += 320 }
             floor = level < floor ? max(level, 0.0001) : min(floor * 1.002, level)
         }
         rest.removeFirst(i)
