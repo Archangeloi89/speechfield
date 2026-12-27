@@ -18,6 +18,7 @@ final class DictationSession: @unchecked Sendable {
     private var outbox = ""                   // writer queue
     private var started = false               // writer queue
     private var transcribed = false           // writer queue
+    private var transcribedAt = Date.distantFuture      // writer queue
     private var cancelled = false             // writer queue
     private var state = State()               // writer queue
     private(set) var transcript = ""          // writer queue
@@ -26,7 +27,7 @@ final class DictationSession: @unchecked Sendable {
     var log: ((String) -> Void)?
 
     /// The app in front at the start gets three seconds to reveal its field; after that the first field clicked counts.
-    private let startApp = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    private let startApp = FieldTarget.front
     private let startTime = Date()
 
     /// The field and what it held before, for learning from corrections afterwards.
@@ -78,7 +79,7 @@ final class DictationSession: @unchecked Sendable {
             } catch { failure = error }
             let full = await transcriber.fullPasses, nano = await transcriber.nanoPasses
             let rested = await transcriber.restedSeconds, rescues = await transcriber.rescues; log?("passes: \(full) full, \(nano) nano, rested \(String(format: "%.1f", rested)) s, \(rescues) reread")
-            writer.async { self.transcribed = true; self.state.tentative = ""; self.failure = failure; self.deliver() }
+            writer.async { self.transcribed = true; self.transcribedAt = Date(); self.state.tentative = ""; self.failure = failure; self.deliver() }
         }
     }
     private var failure: Error?
@@ -118,6 +119,9 @@ final class DictationSession: @unchecked Sendable {
     /// Stop, and do not wait for a missing field. The words stay in the history.
     func stopForGood() { writer.async { self.leaves = true }; stopListening() }
     private var leaves = false                // writer queue
+    /// The next dictation begins. What can still be written is written; the rest stays in the history.
+    func makeWay() { writer.async { self.replaced = true }; stopForGood() }
+    private var replaced = false              // writer queue
 
     func stopListening() { audio.finish(); writer.async { self.state.listening = false; self.publish() } }
     /// Gives up on undelivered text; the caller can still copy the transcript.
@@ -206,7 +210,11 @@ final class DictationSession: @unchecked Sendable {
     /// A new field is ours when it holds our words, or, before the first word, what the old one held.
     private func isOurs(_ f: FieldTarget) -> Bool {
         let now = f.text ?? "", mine = Set(Learner.words(written).suffix(40))
-        guard started, !mine.isEmpty else { return now == before }
+        // Nothing written yet: an empty field may hold a line break or nothing at all, whichever the app likes.
+        guard started, !mine.isEmpty else {
+            func isBlank(_ s: String) -> Bool { s.allSatisfy(\.isWhitespace) }
+            return now == before || isBlank(now) && isBlank(before) && (place == nil || f.place == place)
+        }
         return mine.intersection(Learner.words(now)).count * 4 >= mine.count
     }
 
@@ -266,14 +274,19 @@ final class DictationSession: @unchecked Sendable {
     }
 
     private func finished() -> Bool {
-        let kept = transcribed && state.lost && (leaves || outbox.isEmpty)
+        // Without its field a stopped dictation ends by itself after a while, so nobody has to close it.
+        let waited = (state.lost || target == nil) && min(Date().timeIntervalSince(transcribedAt), Date().timeIntervalSince(awaySince ?? .distantPast)) > 10
+        let kept = transcribed && (outbox.isEmpty ? state.lost : leaves || waited)
         guard cancelled || kept || (transcribed && (outbox.isEmpty || failure != nil)) else { return false }
         let t = transcript.trimmingCharacters(in: .newlines), f = failure, written = !cancelled && !kept && f == nil
         if kept { cancelled = true }
+        if kept { log?("ended without its field, \(outbox.count) characters only in the history") }
+        let last = !replaced
         DispatchQueue.main.async {
             if kept { self.ending = .kept }
-            Vocabulary.shared.see("")
-            if written, let field = self.field { Learner.shared.watch(field, transcript: t, before: self.before) }
+            // The next dictation has already read the screen and is being listened to.
+            if last { Vocabulary.shared.see("") }
+            if last, written, let field = self.field { Learner.shared.watch(field, transcript: t, before: self.before) }
             self.onEnd?(t, f)
         }
         return true

@@ -21,7 +21,7 @@ struct OverlayView: View {
     private var title: String {
         if let n = model.notice { return n }
         guard let t = model.state.target else { return model.state.searching ? "Listening" : "Click into a text field" }
-        if model.state.lost { return (model.state.listening ? "Still listening, nothing is lost. " : "Your words are kept. ") + "Click back into the field, or press \(model.shortcut) in another one." }
+        if model.state.lost { return model.state.listening ? "Still listening, nothing is lost. Click back into the field, or press \(model.shortcut) in another one." : "Your words are kept. Click back into the field to insert them." }
         return model.state.waiting > 0 ? "Click back into \(t) to insert the text" : t
     }
     var body: some View {
@@ -116,6 +116,7 @@ final class Overlay {
             }
             place(host.fittingSize, top: top)
         }
+        if FieldTarget.testFront != nil { panel.alphaValue = 0; panel.ignoresMouseEvents = true }      // tests disturb nobody
         panel.orderFrontRegardless()
     }
     func close() { hide?.cancel(); panel.orderOut(nil) }

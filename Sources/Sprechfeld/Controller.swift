@@ -12,7 +12,7 @@ import SwiftUI
     @Published private(set) var microphones: [InputDevice] = []
     @Published private(set) var refused: [Shortcut] = []
     @Published private(set) var needsAccessibility = !AXIsProcessTrusted()
-    @Published private(set) var needsMicrophone = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
+    @Published private(set) var needsMicrophone = !Microphone.isAllowed
     /// The GPU model. Choosing it downloads it if needed; the Neural Engine does the work until it is there.
     @Published var useFull: Bool { didSet { prefs.set(useFull, forKey: "useFull"); if useFull { warmUp() } else { FullModel.shared.unloadIfIdle(for: 0) } } }
     /// Empty: any language.
@@ -39,7 +39,7 @@ import SwiftUI
     private var returnKey: ReturnKey?
     private var levelTimer: Timer?
     private let outline = FieldOutline()
-    private lazy var overlay = Overlay { [weak self] in self?.overlayButton() }
+    private(set) lazy var overlay = Overlay { [weak self] in self?.overlayButton() }
 
     init() {
         // New installations begin with the Neural Engine. Where the GPU model is already in use, it stays.
@@ -129,7 +129,7 @@ import SwiftUI
         microphones = InputDevice.all
         Vocabulary.shared.reload(); Voices.shared.sync()
         needsAccessibility = !AXIsProcessTrusted()
-        needsMicrophone = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
+        needsMicrophone = !Microphone.isAllowed
         readyMicrophone()
     }
 
@@ -142,15 +142,18 @@ import SwiftUI
     // MARK: Dictation
 
     /// The shortcut. Pressed again in another text field, the dictation moves there; anywhere else it ends.
+    /// Once it has been stopped, the shortcut always begins a new one.
     func press() {
-        if let session, case .field(let f) = FieldTarget.current(), session.move(to: f) { return }
+        if let session, dictating, case .field(let f) = FieldTarget.current(), session.move(to: f) { return }
         toggle()
     }
 
     func toggle() {
-        if let session { microphone.stop(); session.stopListening(); dictating = false; return }
+        if let session, dictating { microphone.stop(); session.stopListening(); dictating = false; return }
+        // The last one may still be writing, or waiting for its field. It must never hold up the next one.
+        if let session { session.makeWay(); release() }
         needsAccessibility = !AXIsProcessTrusted()
-        needsMicrophone = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
+        needsMicrophone = !Microphone.isAllowed
         if needsAccessibility || needsMicrophone, Installation.wasReplaced {
             overlay.notice("Speechfield was replaced and restarts. Try again in a moment.")
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { Installation.restart() }
@@ -178,11 +181,8 @@ import SwiftUI
         s.onEnd = { [weak self, weak s] text, error in
             MainActor.assumeIsolated {
                 guard let self, self.session === s else { return }
-                if let m = self.clicks { NSEvent.removeMonitor(m); self.clicks = nil }
-                self.microphone.stop(); self.levelTimer?.invalidate(); self.session = nil; self.dictating = false
-                self.outline.follow(nil)
+                self.release()
                 if error == nil, !text.isEmpty { Thanks.shared.dictated() }
-                self.returnKey?.stop(); self.returnKey = nil
                 if let error = error as? DictationSession.PasswordField { self.overlay.notice(error.localizedDescription) }
                 else if let error { self.overlay.notice("Dictation stopped: \(error.localizedDescription)", seconds: 8) }
                 else if s?.ending == .kept {
@@ -198,7 +198,7 @@ import SwiftUI
             MainActor.assumeIsolated { self?.overlay.model.push(s?.audio.level ?? 0) }
         }
         // What happened to the field, never what was said: `log show --predicate 'subsystem == "com.jirirose.sprechfeld"'`
-        s.log = { if !$0.hasPrefix("commit") { Self.diary.notice("\($0, privacy: .public)") } }
+        s.log = { if !$0.hasPrefix("commit") { Self.diary.notice("\($0, privacy: .public)"); if FieldTarget.testFront != nil { print("   ", $0) } } }
         clicks = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak s] _ in s?.clicked() }
         // Return first completes the text, then sends it.
         let key = ReturnKey { [weak s] flags in s?.returnPressed(held: true, flags) }
@@ -209,9 +209,16 @@ import SwiftUI
         DispatchQueue.main.async { self.refresh() }
     }
 
+    /// Lets go of the dictation and of everything that belongs to it.
+    private func release() {
+        if let m = clicks { NSEvent.removeMonitor(m); clicks = nil }
+        microphone.stop(); levelTimer?.invalidate(); session = nil; dictating = false
+        outline.follow(nil); returnKey?.stop(); returnKey = nil
+    }
+
     private var clicks: Any?
     private static let diary = Logger(subsystem: "com.jirirose.sprechfeld", category: "dictation")
-    private func overlayButton() {
+    func overlayButton() {
         guard let session else { return overlay.close() }
         if dictating, overlay.model.state.lost { microphone.stop(); session.stopForGood(); dictating = false }
         else if dictating { toggle() } else if overlay.model.state.lost { session.stopForGood() } else { session.abandon() }

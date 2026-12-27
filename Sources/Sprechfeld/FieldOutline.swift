@@ -30,7 +30,7 @@ import ApplicationServices
     }
 
     func follow(_ f: FieldTarget?) {
-        if f == nil, field == nil { return }
+        if f == nil && field == nil || FieldTarget.testFront != nil { return }
         if let f, let field, CFEqual(f.element, field.element) { return }
         field = f; timer?.invalidate(); timer = nil; panel.orderOut(nil)
         guard let f else { return aside.stop() }

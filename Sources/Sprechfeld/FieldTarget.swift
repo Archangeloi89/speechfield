@@ -58,8 +58,11 @@ final class FieldTarget {
 
     enum Finding { case field(FieldTarget), password, none }
 
+    /// The app in front; tests name one of their own.
+    static var front: pid_t? { testFront ?? NSWorkspace.shared.frontmostApplication?.processIdentifier }
+    static var testFront: pid_t?
     static func current(pid wanted: pid_t? = nil) -> Finding {
-        guard let pid = wanted ?? NSWorkspace.shared.frontmostApplication?.processIdentifier,
+        guard let pid = wanted ?? front,
               pid != getpid() else { return .none }
         guard let e = focused(in: pid) else { wake(pid); return .none }
         if value(e, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole { return .password }

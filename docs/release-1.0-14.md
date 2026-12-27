@@ -1,0 +1,18 @@
+## Speechfield 1.0, build 14
+
+Dictation for the Mac that stays in its field. For Apple silicon Macs with macOS 14 or later. Signed with a Developer ID and notarized by Apple.
+
+### New in build 14
+- **The shortcut always starts a new dictation.** A stopped one that still waited for its text field could block the next. Now it makes way at once.
+- **Nothing to close.** If the field does not come back after you stop, the dictation ends by itself after a few seconds. Your words are in the history, with a Copy button right there.
+- **Empty fields are recognized again** when an app rebuilds them before your first word.
+
+### Install
+Already using Speechfield? It updates itself in a quiet moment, or choose **Check for updates…** in the gear menu.
+
+New here? Download **Speechfield-1.0-14.dmg**, drag Speechfield onto Applications, open it and allow Microphone and Accessibility. Wait for “Ready”, click into a text field and press ⌥ Space.
+
+All features are shown in the [README](https://github.com/Archangeloi89/speechfield#readme).
+
+### Checksums
+See **SHA256SUMS.txt** in the assets. The .zip is for the in-app updater.

@@ -61,6 +61,31 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
     RunLoop.main.run()
 }
 
+// Test mode: the real shortcut, with a file in place of the microphone and a named app in front.
+//   Speechfield --presses <file.wav> <pid> <seconds,seconds,…> [--x seconds] [--other pid --from seconds]
+if let i = CommandLine.arguments.firstIndex(of: "--presses") {
+    setvbuf(stdout, nil, _IOLBF, 0)
+    let a = CommandLine.arguments, file = try AVAudioFile(forReading: URL(fileURLWithPath: a[i + 1]), commonFormat: .pcmFormatFloat32, interleaved: false)
+    let pcm = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
+    try file.read(into: pcm)
+    Microphone.testSound = Array(UnsafeBufferPointer(start: pcm.floatChannelData![0], count: Int(pcm.frameLength)))
+    FieldTarget.testFront = pid_t(a[i + 2])
+    let c = Controller(), times = a[i + 3].components(separatedBy: ",").compactMap(Double.init), t0 = Date()
+    func at(_ t: Double, _ what: String, _ act: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + t) { MainActor.assumeIsolated {
+            act(); let m = c.overlay.model
+            print(String(format: "%5.1fs %@: listening %@, pill %@, lost %@, waiting %d, notice %@", Date().timeIntervalSince(t0), what, "\(c.dictating)", "\(c.overlay.panel.isVisible)", "\(m.state.lost)", m.state.waiting, m.notice ?? "-"))
+        } }
+    }
+    for t in times { at(t, "PRESS") { c.press() } }
+    if let x = a.firstIndex(of: "--x") { at(Double(a[x + 1])!, "X") { c.overlayButton() } }
+    if let o = a.firstIndex(of: "--other"), let f = a.firstIndex(of: "--from") { at(Double(a[f + 1])!, "other app in front") { FieldTarget.testFront = pid_t(a[o + 1]) } }
+    let end = a.firstIndex(of: "--until").map { Double(a[$0 + 1])! } ?? times.last! + 4
+    for t in stride(from: 1.5, to: end, by: 3) { at(t, "state") {} }
+    at(end, "end") { History.shared.flush(); FullModel.shared.shutDown(); exit(0) }
+    RunLoop.main.run()
+}
+
 // Test mode: Speechfield --learn-from <transcript> <corrected field text> [...more pairs]
 if let i = CommandLine.arguments.firstIndex(of: "--learn-from") {
     let a = Array(CommandLine.arguments[(i + 1)...])

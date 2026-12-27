@@ -27,6 +27,10 @@ final class Microphone {
     /// Removes whatever this Mac is playing from the microphone signal, as video calls do.
     var cancelsPlayback = true
 
+    /// Tests listen to a file instead of the room.
+    nonisolated(unsafe) static var testSound: [Float]?, testRun = 0
+
+    static var isAllowed: Bool { testSound != nil || AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
     static func requestAccess() async -> Bool { await AVCaptureDevice.requestAccess(for: .audio) }
 
     private var wanted: Setup {
@@ -37,6 +41,7 @@ final class Microphone {
 
     /// Keeps an engine set up from now on, also after the sound devices change or the Mac wakes up.
     func keepReady() {
+        guard Self.testSound == nil else { return }
         if !keepsReady {
             keepsReady = true
             InputDevice.onStandardChange { [weak self] in self?.prepare() }
@@ -62,6 +67,10 @@ final class Microphone {
     }
 
     func start(into buffer: AudioBuffer16k) throws {
+        if let s = Self.testSound {
+            let n = Self.testRun + 1; Self.testRun = n
+            return Thread.detachNewThread { for i in stride(from: 0, to: s.count, by: 800) where Self.testRun == n { buffer.append(Array(s[i..<min(i + 800, s.count)])); usleep(50_000) } }
+        }
         self.buffer = buffer; sink.open(buffer)
         var setup = wanted
         if let r = ready, r.setup == setup, (try? r.engine.start()) != nil { run(r.engine); return check() }
@@ -156,6 +165,7 @@ final class Microphone {
     }
 
     func stop() {
+        Self.testRun += 1
         guard buffer != nil else { return }
         close(); sink.open(nil); buffer?.finish(); buffer = nil
         ready?.engine.prepare(); prepare()
