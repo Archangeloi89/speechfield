@@ -175,7 +175,7 @@ Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korea
 
 German and English are tested in daily use. The other languages come with the models; French, Spanish, Arabic, Chinese, Japanese, Korean and Vietnamese had a short check.
 
-Choose what **you speak** in the panel. With one language, short sentences are recognized more reliably, and words from other languages still work. With several, or with **Any**, the language is detected as you speak.
+Choose what **you speak** in the panel. With one language, short sentences are recognized more reliably, and words from other languages still work. With several, or with **Any**, the language is detected as you speak. Scripts that none of your languages use stay out, so an unclear sound doesn’t turn into Japanese or Chinese. Languages that share your alphabet can still appear.
 
 | Used for | Model | Size | Downloaded |
 | :-- | :-- | --: | :-- |

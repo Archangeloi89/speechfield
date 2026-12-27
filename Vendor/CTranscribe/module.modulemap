@@ -6,6 +6,7 @@ module CTranscribe {
     header "nemotron3_diar.h"
     header "parakeet.h"
     header "sortformer.h"
+    header "speechfield.h"
     header "transcribe.h"
     header "turn.h"
     header "vad.h"

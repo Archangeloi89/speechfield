@@ -39,6 +39,11 @@ import Foundation
     }
     nonisolated static func part(_ name: String) -> Part { list.first { $0.name == name }! }
     nonisolated static func folder(_ name: String) -> URL { part(name).folder }
+    /// The pieces of text both speech models write with, by number.
+    nonisolated static var vocabulary: [Int: String] {
+        let v = (try? Data(contentsOf: LiveTranscriber.modelDirectory.appendingPathComponent("vocab.json"))).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+        return Dictionary(uniqueKeysWithValues: v.compactMap { k, t in Int(k).map { ($0, t) } })
+    }
     nonisolated static func isInstalled(_ name: String) -> Bool { part(name).isInstalled }
 
     /// Returns once the part is on this Mac. Without internet or disk space it keeps trying.

@@ -32,14 +32,41 @@ actor LiveTranscriber {
         return models!
     }
 
+    private var limited: (Scripts, CoherePipeline.LoadedModels)?
+    /// The same models, held to the writing systems of the chosen languages.
+    func models(for scripts: Scripts) async throws -> CoherePipeline.LoadedModels {
+        let m = try await load()
+        if let l = limited, l.0 == scripts { return l.1 }
+        let new = CoherePipeline.LoadedModels(
+            encoder: m.encoder, decoder: LimitedDecoder(m.decoder, blocked: scripts.blocked(in: m.vocabulary)), vocabulary: m.vocabulary, decoderVariant: m.decoderVariant,
+            cacheLength: m.cacheLength, cacheDataType: m.cacheDataType, encoderComputeUnits: m.encoderComputeUnits,
+            decoderComputeUnits: m.decoderComputeUnits, model: m.model, numDecoderLayers: m.numDecoderLayers,
+            numKVHeads: m.numKVHeads, headDim: m.headDim, alignment: m.alignment, crossKV: m.crossKV)
+        limited = (scripts, new)
+        return new
+    }
+
     struct Update { let commit: String; let tentative: String; var complete = false }
 
+    func nano(_ audio: [Float], language: String?, clean: Bool, scripts: Scripts?) async throws -> String {
+        func read(_ m: CoherePipeline.LoadedModels, _ language: String?) async throws -> String {
+            try await pipeline.transcribe(audio: audio, models: m, language: language.flatMap(CohereAsrConfig.Language.init(rawValue:)),
+                                          transcriptMode: clean ? .clean : .verbatim).text
+        }
+        guard let scripts else { return try await read(load(), language) }
+        return try await scripts.read(audio, language: language) { l, limited in
+            do { return try await read(limited ? self.models(for: scripts) : self.load(), l) } catch is LimitedDecoder.OtherScript { return nil }
+        }
+    }
+
     /// Runs until `source` is finished and drained.
-    func run(source: AudioBuffer16k, clean: Bool, useFull: Bool, allowed: [[Float]], others: [[Float]] = [], language: String? = nil,
+    func run(source: AudioBuffer16k, clean: Bool, useFull: Bool, allowed: [[Float]], others: [[Float]] = [], languages: Set<String> = [],
              playing: Bool? = false, microphone: String = "",
              onUpdate: @escaping @Sendable (Update) -> Void) async throws {
         let useFull = useFull && FullModel.isInstalled      // Nano takes over while the GPU model downloads
         if useFull { Task { try? await FullModel.shared.load() } }
+        // One language is also named to the model, which helps it with short sentences.
+        let language = languages.count == 1 ? languages.first : nil, scripts = Scripts(languages: languages)
         func read(_ audio: [Float]) async throws -> String {
             let text = try await recognise(audio)
             return await MainActor.run { Vocabulary.shared.correct(text, live: true) }
@@ -53,13 +80,11 @@ actor LiveTranscriber {
                 try await Task.sleep(for: .milliseconds(50)); waited += 50
             }
             if useFull, FullModel.shared.isAvailable,
-               let t = try? await FullModel.shared.transcribe(audio, language: language, clean: clean) {
+               let t = try? await FullModel.shared.transcribe(audio, language: language, clean: clean, scripts: scripts) {
                 fullPasses += 1; return t
             }
             nanoPasses += 1
-            return try await pipeline.transcribe(
-                audio: audio, models: try await load(), language: language.flatMap(CohereAsrConfig.Language.init(rawValue:)),
-                transcriptMode: clean ? .clean : .verbatim).text
+            return try await nano(audio, language: language, clean: clean, scripts: scripts)
         }
         fullPasses = 0; nanoPasses = 0; restedSeconds = 0; rescues = 0
         var gate = allowed.isEmpty ? nil : VoiceGate(allowed: allowed, others: others)

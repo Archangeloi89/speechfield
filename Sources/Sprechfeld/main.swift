@@ -39,7 +39,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
     if let l = args.firstIndex(of: "--loudness"), let v = Float(args[l + 1]) { Remnants.remember(v, "test") }
     session.run(LiveTranscriber(), clean: true, useFull: !args.contains("--nano"),
                 allowed: myVoice, others: Voices.shared.others.flatMap(\.prints),
-                language: args.firstIndex(of: "--language").map { args[$0 + 1] }, playing: args.contains("--playing"), microphone: args.contains("--loudness") ? "test" : "")
+                languages: Set(args.firstIndex(of: "--language").map { args[$0 + 1].components(separatedBy: "+") } ?? []), playing: args.contains("--playing"), microphone: args.contains("--loudness") ? "test" : "")
     if let m = args.firstIndex(of: "--move"), let pid = pid_t(args[m + 1]) {
         DispatchQueue.global().asyncAfter(deadline: .now() + (args.firstIndex(of: "--at").flatMap { Double(args[$0 + 1]) } ?? 7)) {
             if case .field(let f) = FieldTarget.current(pid: pid) { print("move: \(session.move(to: f)), again: \(session.move(to: f))") } else { print("move: no field") }
@@ -243,15 +243,15 @@ if let i = CommandLine.arguments.firstIndex(of: "--gate") {
 // Test mode: both models on the same recordings, as tab-separated lines.  Speechfield --compare <file with a path per line, optionally a tab and a language>
 if let i = CommandLine.arguments.firstIndex(of: "--compare") {
     setvbuf(stdout, nil, _IOLBF, 0)
-    let live = LiveTranscriber(), nano = CoherePipeline(), models = try await live.load()
+    let live = LiveTranscriber(); try await live.load()
     try await FullModel.shared.load()
     for (k, line) in try String(contentsOfFile: CommandLine.arguments[i + 1], encoding: .utf8).split(separator: "\n").map(String.init).enumerated() {
-        let parts = line.components(separatedBy: "\t"), path = parts[0], language = parts.count > 1 ? parts[1] : nil
+        let parts = line.components(separatedBy: "\t"), path = parts[0], language = parts.count > 1 ? parts[1] : nil, only = Set(language?.components(separatedBy: "+") ?? [])
         let a = try FileTranscriber.samples(URL(fileURLWithPath: path)), length = String(format: "%.2f", Double(a.count) / 16000)
         for full in k % 2 == 0 ? [true, false] : [false, true] {
             let t = Date()
-            let text = full ? try await FullModel.shared.transcribe(a, language: language, clean: true)
-                : try await nano.transcribe(audio: a, models: models, language: language.flatMap(CohereAsrConfig.Language.init(rawValue:)), transcriptMode: .clean).text
+            let text = full ? try await FullModel.shared.transcribe(a, language: only.count == 1 ? language : nil, clean: true, scripts: Scripts(languages: only))
+                : try await live.nano(a, language: only.count == 1 ? language : nil, clean: true, scripts: Scripts(languages: only))
             print([full ? "gpu" : "nano", length, String(format: "%.3f", Date().timeIntervalSince(t)), path, language ?? "auto", text.replacingOccurrences(of: "\n", with: " ")].joined(separator: "\t"))
         }
     }

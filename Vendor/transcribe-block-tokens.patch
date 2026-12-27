@@ -1,0 +1,73 @@
+diff --git a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
+index c4386b3..b365267 100644
+--- a/src/arch/cohere_v2/model.cpp
++++ b/src/arch/cohere_v2/model.cpp
+@@ -32,6 +32,7 @@
+ #include <cmath>
+ #include <cstdint>
+ #include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <fstream>
+ #include <functional>
+@@ -42,6 +43,43 @@
+ #include <utility>
+ #include <vector>
+ 
++// Speechfield: pieces of text the greedy decoder may not pick (writing systems
++// the user did not choose). Set between runs, from the thread that runs them.
++static std::vector<int32_t> g_blocked_tokens;
++static float                g_blocked_gap = 0;
++static bool                 g_blocked_hit = false;
++extern "C" __attribute__((visibility("default"))) void speechfield_block_tokens(const int32_t * ids, int n, float gap) {
++    g_blocked_tokens.assign(ids, ids + (n > 0 ? n : 0));
++    g_blocked_gap = gap;
++    g_blocked_hit = false;
++}
++extern "C" __attribute__((visibility("default"))) bool speechfield_block_hit(void) {
++    return g_blocked_hit;
++}
++// The likeliest allowed piece of one row. When it is much less likely than the blocked one, the speech really is
++// in another writing system: the run ends there and speechfield_block_hit() says so.
++// The logits are only read when the likeliest piece of all is blocked.
++static int32_t allowed_argmax(const ggml_tensor * logits, int64_t row, int32_t best, int32_t eos) {
++    if (!std::binary_search(g_blocked_tokens.begin(), g_blocked_tokens.end(), best)) {
++        return best;
++    }
++    const size_t       n = static_cast<size_t>(logits->ne[0]);
++    std::vector<float> l(n);
++    ggml_backend_tensor_get(logits, l.data(), static_cast<size_t>(row) * logits->nb[1], n * sizeof(float));
++    const float top = l[best];
++    for (int32_t id : g_blocked_tokens) {
++        if (id >= 0 && static_cast<size_t>(id) < n) {
++            l[id] = -1e9f;
++        }
++    }
++    const auto next = std::max_element(l.begin(), l.end());
++    if (top - *next > g_blocked_gap) {
++        g_blocked_hit = true;
++        return eos;
++    }
++    return static_cast<int32_t>(next - l.begin());
++}
++
+ namespace transcribe::cohere_v2 {
+ 
+ extern const Arch arch;
+@@ -931,7 +969,7 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+         std::vector<int32_t> am(static_cast<size_t>(P) * B);
+         ggml_backend_tensor_get(dg.argmax, am.data(), 0, am.size() * sizeof(int32_t));
+         for (int b = 0; b < B; ++b) {
+-            next[b]           = am[static_cast<size_t>(b) * P + (P - 1)];
++            next[b]           = allowed_argmax(dg.logits, static_cast<int64_t>(b) * P + (P - 1), am[static_cast<size_t>(b) * P + (P - 1)], eos);
+             streams[b].n_past = P;
+         }
+     }
+@@ -1050,6 +1088,7 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+         ggml_backend_tensor_get(dg.argmax, am.data(), 0, am.size() * sizeof(int32_t));
+         std::vector<int> still;
+         for (int i = 0; i < nb; ++i) {
++            am[i] = allowed_argmax(dg.logits, i, am[i], eos);
+             const int b = active[i];
+             streams[b].n_past += 1;
+             const int cur_len = streams[b].n_past + 1;  // sequence length incl. this token

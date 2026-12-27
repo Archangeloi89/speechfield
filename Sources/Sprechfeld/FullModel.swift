@@ -1,3 +1,4 @@
+import CTranscribe
 import Foundation
 import TranscribeCpp
 
@@ -44,12 +45,25 @@ final class FullModel: @unchecked Sendable {
         }
     }
 
+    private var limits: (Scripts, [Int32])?      // queue
+    private func limit(to scripts: Scripts?) {
+        guard let scripts else { return speechfield_block_tokens(nil, 0, 0) }
+        if limits?.0 != scripts { limits = (scripts, scripts.blocked(in: Models.vocabulary)) }
+        speechfield_block_tokens(limits!.1, Int32(limits!.1.count), Scripts.gap)
+    }
+
     func load() async throws { try await perform { _ in } }
 
-    func transcribe(_ audio: [Float], language: String?, clean: Bool) async throws -> String {
-        try await perform {
-            try $0.run(audio, options: RunOptions(timestamps: .none, transcriptStyle: clean ? .clean : .verbatim, language: language)).text
+    func transcribe(_ audio: [Float], language: String?, clean: Bool, scripts: Scripts? = nil) async throws -> String {
+        func read(_ language: String?, _ scripts: Scripts?) async throws -> String? {
+            try await perform {
+                self.limit(to: scripts); defer { self.limit(to: nil) }
+                let text = try $0.run(audio, options: RunOptions(timestamps: .none, transcriptStyle: clean ? .clean : .verbatim, language: language)).text
+                return speechfield_block_hit() ? nil : text
+            }
         }
+        guard let scripts else { return try await read(language, nil) ?? "" }
+        return try await scripts.read(audio, language: language) { try await read($0, $1 ? scripts : nil) }
     }
 
     /// A whole recording, word by word. Live dictation uses Nano while this runs.

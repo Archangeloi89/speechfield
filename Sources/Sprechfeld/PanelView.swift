@@ -69,7 +69,7 @@ struct PanelView: View {
                             Toggle(Languages.name(l), isOn: Binding(get: { c.languages.contains(l) }, set: { if $0 { c.languages.insert(l) } else { c.languages.remove(l) } }))
                         }
                     }
-                }.help("With one language, short sentences are recognized more reliably. With several, Speechfield detects the language as you speak.")
+                }.help("Choose your languages, and unclear sounds no longer turn into Japanese or another script you don’t use. Speechfield still detects which of them you speak. With just one, short sentences are recognized more reliably.")
                 row("Reduce noise and echo") {
                     Toggle("Reduce noise and echo", isOn: $c.cancelsPlayback).toggleStyle(.switch).controlSize(.mini).tint(tint)
                 }.help("Reduces noise and what this Mac is playing through its sound output.")

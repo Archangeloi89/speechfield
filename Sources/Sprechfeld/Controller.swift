@@ -197,7 +197,7 @@ import SwiftUI
         let key = ReturnKey { [weak s] flags in s?.returnPressed(held: true, flags) }
         if key.start() { returnKey = key }
         s.run(transcriber, clean: clean, useFull: useFull, allowed: onlyAllowed ? Voices.shared.allowed.flatMap(\.prints) : [], others: Voices.shared.others.flatMap(\.prints),
-              language: languages.count == 1 ? languages.first : nil, playing: cancelsPlayback ? nil : false,
+              languages: languages, playing: cancelsPlayback ? nil : false,
               microphone: microphoneUID.isEmpty ? "\(InputDevice.standard(input: true))" : microphoneUID)
         DispatchQueue.main.async { self.refresh() }
     }
