@@ -80,6 +80,8 @@ struct Scripts: Hashable, Sendable {
 
     /// Takes the foreign characters out; everything around them stays.
     func strip(_ text: String) -> String {
+        // A Vietnamese word shares most of its letters with ours, so it goes as a whole instead of leaving scraps.
+        let text = allowed.contains(.vietnamese) ? text : text.split(separator: " ").filter { !$0.unicodeScalars.contains { Self.script($0) == .vietnamese } }.joined(separator: " ")
         let kept = String(String.UnicodeScalarView(text.unicodeScalars.map { allows(String($0)) ? $0 : " " }))
         let words = kept.split(whereSeparator: \.isWhitespace).filter { $0.contains { $0.isLetter || $0.isNumber } }
         // A number that stood in a foreign sentence says nothing by itself.
