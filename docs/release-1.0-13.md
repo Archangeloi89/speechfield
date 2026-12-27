@@ -3,7 +3,7 @@
 Dictation for the Mac that stays in its field. For Apple silicon Macs with macOS 14 or later. Signed with a Developer ID and notarized by Apple.
 
 ### New in build 13
-- **The last words come sooner.** Pause, and the end of your sentence is there after about half a second, also on a busy Mac or in a noisy room.
+- **The last words come sooner.** Pause, and the end of your sentence is usually there in about 0.6 seconds instead of one or more, also with some noise in the room. The GPU model gains less than the Neural Engine.
 - **No more words you never said.** A breath, a click or the end of a word could turn into “Thank you.” or a second, similar word. These sounds are now left out.
 - **Click back and go on.** If an app replaces the text field while you speak, a click into it brings your words back and the dictation continues. ⌥ Space does the same in another field.
 - **Edited words are replaced.** Changing a word in the vocabulary no longer adds a second one.

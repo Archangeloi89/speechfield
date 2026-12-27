@@ -148,7 +148,8 @@ actor LiveTranscriber {
                 rest = Array(window[cut...]); window = Array(window[..<cut])
             }
             // From a breath, a click or the last trace of a word the models make "Thank you", "Okay" or some similar word.
-            let trace = ear.clear - clearBefore < rate * 4 / 25 && ear.loud - loudBefore < rate * 4 / 5
+            // Only once the voice is known: a very quiet microphone must not lose anything.
+            let trace = clearBefore > rate && ear.clear - clearBefore < rate * 4 / 25 && ear.loud - loudBefore < rate * 4 / 5
             let text = resting ? lastText : trace || window.count < rate / 5 || lastWords.isEmpty && Self.isDigitalSilence(window) ? "" : WordCommitter.dropping(written, from: try await read(window))
             var again: [String] = []
             let words = WordCommitter.words(text).map(WordCommitter.norm)
