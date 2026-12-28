@@ -90,7 +90,7 @@ final class DictationSession: @unchecked Sendable {
         writer.sync {
             guard let old = target, !cancelled else { return false }
             // Web pages sometimes rebuild their field, so the same words in the same app mean the same field.
-            let same = CFEqual(old.element, f.element) || old.pid == f.pid && !written.isEmpty && f.text?.contains(written.trimmingCharacters(in: .whitespacesAndNewlines)) == true
+            let same = CFEqual(old.element, f.element) || old.pid == f.pid && !written.isEmpty && Self.plain(f.text ?? "").joined(separator: " ").contains(Self.plain(written).joined(separator: " "))
             if same {
                 guard state.lost else { return false }
                 if started, isOurs(f) { target = f; field = f; back(); return true }
@@ -167,9 +167,9 @@ final class DictationSession: @unchecked Sendable {
         guard let since = returnWaiting, var t = target else { return }
         // The last words have to be in the field, also as the app sees it, before the message leaves.
         for _ in 0..<25 where !outbox.isEmpty { usleep(40_000); look(); deliver(); t = target ?? t }
-        let end = String(written.filter { !$0.isWhitespace }.suffix(12))
+        let end = Self.plain(written).suffix(3)
         for _ in 0..<15 {
-            guard started, let now = t.text, !now.filter({ !$0.isWhitespace }).contains(end) else { break }
+            guard started, let now = t.text, Self.plain(now).suffix(3) != end, !Self.plain(now).joined(separator: " ").contains(end.joined(separator: " ")) else { break }
             usleep(20_000)
         }
         // Remembered now, because the next look may come after the field has been emptied.
@@ -212,31 +212,38 @@ final class DictationSession: @unchecked Sendable {
     }
     private func back() { awaySince = nil; clickedAt = nil; seenOnPage = false; state.lost = false }
 
+    /// Words as they compare: many fields turn ' into ’ or begin a sentence with a capital by themselves.
+    static func plain(_ s: String) -> [String] {
+        Learner.words(s).map { $0.lowercased().filter { $0.isLetter || $0.isNumber } }.filter { !$0.isEmpty }
+    }
     private func holdsOurWords(_ f: FieldTarget) -> Bool {
         guard f.stillExists else { return false }
         // Some fields never show their text; there it only counts that they exist.
         guard started, let now = f.text, now.count < 50_000 else { return true }
-        let mine = Set(Learner.words(written).suffix(40)), left = mine.intersection(Learner.words(now))
+        let mine = Set(Self.plain(written).suffix(40)), left = mine.intersection(Self.plain(now))
         if left.count * 4 >= mine.count, !now.isEmpty { lastSeen = now; return true }
+        // One or two words may have been corrected by the app right away.
+        if mine.count < 4, case let (x, y) = (Self.plain(written).joined(), Self.plain(now).joined().suffix(Self.plain(written).joined().count)), !y.isEmpty,
+           Vocabulary.distance(x, String(y)) * 3 <= x.count { lastSeen = now; return true }
         return lastSeen.isEmpty
     }
     /// A new field is ours when it holds our words, or, before the first word, what the old one held.
     private func isOurs(_ f: FieldTarget) -> Bool {
-        let now = f.text ?? "", mine = Set(Learner.words(written).suffix(40))
+        let now = f.text ?? "", mine = Set(Self.plain(written).suffix(40))
         // Nothing written yet: an empty field may hold a line break or nothing at all, whichever the app likes.
         guard started, !mine.isEmpty else {
             func isBlank(_ s: String) -> Bool { s.allSatisfy(\.isWhitespace) }
             return now == before || isBlank(now) && isBlank(before) && (place == nil || f.place == place)
         }
-        return mine.intersection(Learner.words(now)).count * 4 >= mine.count
+        return mine.intersection(Self.plain(now)).count * 4 >= mine.count
     }
 
     /// Eight words in a row from the end of the message, or all of a short one as a line of its own.
     static func isMessage(_ text: String, on page: String) -> Bool {
-        let mine = Learner.words(text)
+        let mine = plain(text)
         guard !mine.isEmpty else { return false }
-        guard mine.count >= 8 else { return page.split(separator: "\n").contains { Learner.words(String($0)) == mine } }
-        let all = " " + Learner.words(page).joined(separator: " ") + " ", end = Array(mine.suffix(40))
+        guard mine.count >= 8 else { return page.split(separator: "\n").contains { plain(String($0)) == mine } }
+        let all = " " + plain(page).joined(separator: " ") + " ", end = Array(mine.suffix(40))
         return (0...(end.count - 8)).contains { all.contains(" " + end[$0..<($0 + 8)].joined(separator: " ") + " ") }
     }
 
