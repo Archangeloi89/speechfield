@@ -192,7 +192,7 @@ final class FieldTarget {
         }
         return false
     }
-    private var isFrontmost: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
+    private var isFrontmost: Bool { Self.front == pid }
     var text: String? { Self.value(element, kAXValueAttribute) as? String }
 
     /// Whether a space belongs before the first dictated word.

@@ -86,6 +86,36 @@ if let i = CommandLine.arguments.firstIndex(of: "--presses") {
     RunLoop.main.run()
 }
 
+// Test mode: Return at many moments around the end of a sentence, in the field app of the test folder.
+//   Speechfield --enters <file.wav> <pid> <ends of the sentences,…> <seconds after the end,…>
+if let i = CommandLine.arguments.firstIndex(of: "--enters") {
+    setvbuf(stdout, nil, _IOLBF, 0)
+    let a = CommandLine.arguments, file = try AVAudioFile(forReading: URL(fileURLWithPath: a[i + 1]), commonFormat: .pcmFormatFloat32, interleaved: false)
+    let pcm = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
+    try file.read(into: pcm)
+    let all = Array(UnsafeBufferPointer(start: pcm.floatChannelData![0], count: Int(pcm.frameLength)))
+    func numbers(_ s: String) -> [Double] { s.components(separatedBy: ",").compactMap(Double.init) }
+    let ends = numbers(a[i + 3]), after = numbers(a[i + 4]), delay = 0.1      // a microphone hands its sound over a little late
+    FieldTarget.testFront = pid_t(a[i + 2]); Microphone.testSound = []
+    let c = Controller()
+    Task { @MainActor in
+        for d in after { for (k, end) in ends.enumerated() {
+            let from = k == 0 ? 0 : Int((ends[k - 1] + 0.12) * 16000), to = min(all.count, Int((end + 0.1) * 16000))
+            Microphone.testSound = [Float](repeating: 0.0003, count: Int(delay * 16000)) + all[from..<to] + (0..<64000).map { _ in Float.random(in: -0.0006...0.0006) }
+            c.press()
+            try? await Task.sleep(for: .seconds(Double(to - from) / 16000 - 0.1 + d))
+            guard c.session != nil else { print("no session"); continue }
+            let t = Date(); c.session?.returnPressed(held: true)
+            while c.session != nil, Date().timeIntervalSince(t) < 5 { try? await Task.sleep(for: .milliseconds(20)) }
+            print(String(format: "  after %.1f s, sentence %d, ended %.2f s later, notice %@", d, k, Date().timeIntervalSince(t), c.overlay.model.notice ?? "-"))
+            if c.session != nil { print("  STILL RUNNING"); c.toggle(); try? await Task.sleep(for: .seconds(1)) }
+            try? await Task.sleep(for: .milliseconds(300))
+        } }
+        FullModel.shared.shutDown(); exit(0)
+    }
+    RunLoop.main.run()
+}
+
 // Test mode: Speechfield --learn-from <transcript> <corrected field text> [...more pairs]
 if let i = CommandLine.arguments.firstIndex(of: "--learn-from") {
     let a = Array(CommandLine.arguments[(i + 1)...])

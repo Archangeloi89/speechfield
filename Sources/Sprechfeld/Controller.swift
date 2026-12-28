@@ -35,7 +35,7 @@ import SwiftUI
     private let prefs = UserDefaults.standard
     private let transcriber = LiveTranscriber()
     private let microphone = Microphone()
-    private var session: DictationSession?
+    private(set) var session: DictationSession?
     private var returnKey: ReturnKey?
     private var levelTimer: Timer?
     private let outline = FieldOutline()
@@ -187,10 +187,9 @@ import SwiftUI
                 else if let error { self.overlay.notice("Dictation stopped: \(error.localizedDescription)", seconds: 8) }
                 else if s?.ending == .kept {
                     self.overlay.notice("Stopped. Your words are in the history.", seconds: 8, button: "Copy") { [weak self] in self?.copyLast(); self?.overlay.close() }
-                } else if let ending = s?.ending {
-                    // Nobody pressed stop, so it must not pass unnoticed.
-                    self.overlay.notice("Message sent, dictation ended", seconds: ending == .page ? 5 : 2.5)
-                    if ending == .page { NSSound(named: "Tink")?.play() }
+                } else if s?.ending == .page {
+                    // Nobody pressed stop or Return, so it must not pass unnoticed.
+                    self.overlay.notice("Message sent, dictation ended", seconds: 5); NSSound(named: "Tink")?.play()
                 } else { self.overlay.close() }
             }
         }

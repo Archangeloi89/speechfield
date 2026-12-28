@@ -149,18 +149,31 @@ final class DictationSession: @unchecked Sendable {
     /// The user pressed Return. `held`: the key was kept back, so it must be passed on in any case.
     func returnPressed(held: Bool, _ flags: CGEventFlags = []) {
         writer.async { [self] in
+            // The app may just have built its field anew.
+            if let t = target, !t.isFocusedInItsApp { look() }
             guard let t = target, !cancelled else { return }
             guard held else { if started { returned = Date() }; return }
             guard returnWaiting == nil else { return }
             // Another field of the same app, or everything is written already: nothing to wait for.
             if !t.isFocusedInItsApp || (transcribed && outbox.isEmpty) { t.pressReturn(flags); return }
-            returnWaiting = Date(); returnFlags = flags; audio.requestFlush()
-            writer.asyncAfter(deadline: .now() + 2.5) { self.passReturnOn() }
+            let asked = Date()
+            returnWaiting = asked; returnFlags = flags; audio.requestFlush()
+            // An incomplete message is worse than a slow one, but the key must never get stuck.
+            writer.asyncAfter(deadline: .now() + 5) { if self.returnWaiting == asked { self.passReturnOn() } }
         }
     }
     /// The last words and their full stop are in the field; now the key may go through.
     private func passReturnOn() {
-        guard let since = returnWaiting, let t = target else { return }
+        guard let since = returnWaiting, var t = target else { return }
+        // The last words have to be in the field, also as the app sees it, before the message leaves.
+        for _ in 0..<25 where !outbox.isEmpty { usleep(40_000); look(); deliver(); t = target ?? t }
+        let end = String(written.filter { !$0.isWhitespace }.suffix(12))
+        for _ in 0..<15 {
+            guard started, let now = t.text, !now.filter({ !$0.isWhitespace }).contains(end) else { break }
+            usleep(20_000)
+        }
+        // Remembered now, because the next look may come after the field has been emptied.
+        if started { _ = holdsOurWords(t) }
         returnWaiting = nil; t.pressReturn(returnFlags)
         // ⇧ or ⌥ only begin a new line.
         if returnFlags.isDisjoint(with: [.maskShift, .maskAlternate]) { returned = Date() }

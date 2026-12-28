@@ -104,9 +104,10 @@ actor LiveTranscriber {
         var loudBefore = 0, clearBefore = 0   // what was heard before this window began
         var written: [String] = []        // the last words before a stretch that is read again
         var flush = false                 // write everything said so far, then go on
+        var returnAt = Date?.none           // Return was pressed, but the last sound may still be on its way
         while true {
             var (fresh, finished, wanted) = source.take()
-            if wanted { flush = true }
+            if wanted, returnAt == nil { returnAt = Date() }
             if playing != false {
                 if playing == nil, Date() > asked { sounds = Playback.isOn; asked = Date() + 0.5 }
                 fresh = remnants.feed(fresh, playing: sounds, finished: finished || flush)
@@ -114,6 +115,8 @@ actor LiveTranscriber {
             if gate != nil { fresh = await gate!.feed(fresh, finished: finished || flush) }
             // Nothing new to read in a pause: the models rest until something is audible again.
             let audible = ear.hears(fresh)
+            // Return often comes with the last syllable, and the microphone hands its sound over a little late.
+            if let t = returnAt, finished || ear.quiet >= rate * 3 / 10 || ear.hush >= rate * 7 / 10 || Date().timeIntervalSince(t) > (ear.quiet >= rate * 3 / 20 ? 0.12 : 0.45) { flush = true; returnAt = nil }
             if resting, !audible {
                 held = (held + fresh).suffix(rate); restedSeconds += Double(fresh.count) / Double(rate)
                 paused += fresh.count
@@ -129,6 +132,7 @@ actor LiveTranscriber {
             } else {
                 paused = 0
                 window += held + fresh; held = []; resting = false }
+            if returnAt != nil { try await Task.sleep(for: .milliseconds(15)); continue }
             if !finished && !flush {
                 // The sentence is over as soon as it is quiet: it is read once more, right away, and when two readings agree, its last words are written.
                 let end = window.count - ear.hush, whole = end > 0 && seen >= end + rate / 5
@@ -150,7 +154,7 @@ actor LiveTranscriber {
             // From a breath, a click or the last trace of a word the models make "Thank you", "Okay" or some similar word.
             // Only once the voice is known: a very quiet microphone must not lose anything.
             let trace = clearBefore > rate && ear.clear - clearBefore < rate * 4 / 25 && ear.loud - loudBefore < rate * 4 / 5
-            let text = resting ? lastText : trace || window.count < rate / 5 || lastWords.isEmpty && Self.isDigitalSilence(window) ? "" : WordCommitter.dropping(written, from: try await read(window))
+            let text = resting ? lastText : trace || window.count < rate / 5 || lastWords.isEmpty && Self.isDigitalSilence(window) ? "" : WordCommitter.dropping(written, from: try await read(finished || flush ? Self.withPause(window, ear.hush) : window))
             var again: [String] = []
             let words = WordCommitter.words(text).map(WordCommitter.norm)
             if words != lastWords { changedAt = window.count; clearAtChange = ear.clear }
@@ -182,6 +186,12 @@ actor LiveTranscriber {
                 window = Array(window.suffix(rate)); seen = window.count; changedAt = min(changedAt, seen)
             }
         }
+    }
+
+    /// The models put the full stop once they hear that the sentence is over. Where the sound ends at once, a short pause is added.
+    private static func withPause(_ x: [Float], _ hush: Int) -> [Float] {
+        let n = 8000 - hush
+        return n > 0 ? x + (0..<n).map { _ in Float.random(in: -0.0003...0.0003) } : x
     }
 
     /// Only true silence skips the model; anything a microphone could have picked up is read.

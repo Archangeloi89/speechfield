@@ -5,6 +5,7 @@ Dictation for the Mac that stays in its field. For Apple silicon Macs with macOS
 ### New in build 14
 - **The shortcut always starts a new dictation.** A stopped one that still waited for its text field could block the next. Now it makes way at once.
 - **Nothing to close.** If the field does not come back after you stop, the dictation ends by itself after a few seconds. Your words are in the history, with a Copy button right there.
+- **Return sends the whole sentence.** Press it with your last syllable, and the last word and its full stop are still in the message. The dictation then ends without a word about it, also after a very short message.
 - **Empty fields are recognized again** when an app rebuilds them before your first word.
 
 ### Install
