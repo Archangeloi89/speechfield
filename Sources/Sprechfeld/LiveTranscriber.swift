@@ -100,6 +100,7 @@ actor LiveTranscriber {
         var held: [Float] = []            // the last second of a pause, in case speech follows
         var resting = false               // everything said is written
         var paused = 0                    // samples of the pause that were left out of the window
+        var marks: [(at: Int, words: Int)] = []   // pauses in the window, and how many words were written before each
         var changedAt = 0, clearAtChange = 0  // where in the window the words last changed
         var loudBefore = 0, clearBefore = 0   // what was heard before this window began
         var written: [String] = []        // the last words before a stretch that is read again
@@ -120,18 +121,21 @@ actor LiveTranscriber {
             if resting, !audible {
                 held = (held + fresh).suffix(rate); restedSeconds += Double(fresh.count) / Double(rate)
                 paused += fresh.count
-                let old = window.count + paused > rate * 20 && !lastWords.isEmpty
-                if !finished && !flush && !old { try await Task.sleep(for: .milliseconds(60)); continue }
-                if old, !finished, !flush {
-                    // After a pause the next words get a window of their own; models tend to skip speech after a long gap.
-                    let commit = committer.update(lastText, settled: true, closing: true, final: false)
-                    onUpdate(Update(commit: commit, tentative: ""))
-                    window = []; seen = 0; unchanged = 0; lastWords = []; lastText = ""; paused = 0; changedAt = 0; clearAtChange = ear.clear; loudBefore = ear.loud; clearBefore = ear.clear
-                    continue
-                }
+                if !finished && !flush { try await Task.sleep(for: .milliseconds(60)); continue }
             } else {
-                paused = 0
-                window += held + fresh; held = []; resting = false }
+                var missing = max(0, paused - held.count)
+                window += held + fresh; held = []; resting = false; paused = 0
+                // A pause for thought must not end the sentence. The models hear every pause as a short one, so they
+                // decide by the words whether the sentence goes on. Nothing audible is cut.
+                for gap in ear.gaps {
+                    let end = window.count - gap.ago, start = end - (gap.length - missing), from = start + Ear.gap / 2, to = end - Ear.gap / 2
+                    missing = 0
+                    guard start > 0, to > from else { continue }
+                    if committer.tentative.isEmpty, !lastWords.isEmpty, seen >= start { marks.append((from, committer.count)) }
+                    window.removeSubrange(from..<to)
+                    seen = seen > to ? seen - (to - from) : min(seen, from); changedAt = changedAt > to ? changedAt - (to - from) : min(changedAt, from)
+                }
+            }
             if returnAt != nil { try await Task.sleep(for: .milliseconds(15)); continue }
             if !finished && !flush {
                 // The sentence is over as soon as it is quiet: it is read once more, right away, and when two readings agree, its last words are written.
@@ -144,11 +148,18 @@ actor LiveTranscriber {
                     try await Task.sleep(for: .milliseconds(20)); continue
                 }
             }
-            // Never drop audio: a backlog (such as during model loading) is split into windows.
+            if window.count > rate * 20, let m = marks.first(where: { window.count - $0.at <= rate * 14 && seen - $0.at >= rate * 3 }) {
+                // The window moves on to a later pause, but keeps the last sentences, so the next words fit to them.
+                window.removeFirst(m.at); seen -= m.at; changedAt = max(0, changedAt - m.at)
+                committer.forget(m.words)
+                lastWords = Array(lastWords.dropFirst(m.words)); lastText = WordCommitter.words(lastText).dropFirst(m.words).joined(separator: " ")
+                marks = marks.compactMap { $0.at > m.at ? ($0.at - m.at, $0.words - m.words) : nil }
+            }
+            // Never drop audio: a backlog (such as during model loading) is split into windows, but only after what has been read.
             var rest: [Float] = []
             let cap = rate * 33
             if window.count > cap {
-                let cut = Self.quietest(window, from: rate * 24, to: cap)
+                let cut = Self.quietest(window, from: min(max(rate * 24, seen), cap - 3200), to: cap)
                 rest = Array(window[cut...]); window = Array(window[..<cut])
             }
             // From a breath, a click or the last trace of a word the models make "Thank you", "Okay" or some similar word.
@@ -164,7 +175,7 @@ actor LiveTranscriber {
             }
             unchanged = words == lastWords ? unchanged + window.count - seen : 0
             let settled = unchanged >= rate * 4 / 5
-            let long = window.count > rate * 20 && settled || window.count > rate * 26 && unchanged >= step
+            let long = window.count > rate * 28 && unchanged >= step
             // The next word may just be beginning. What is audible but not yet read moves on to the next window.
             if long, rest.isEmpty, !words.isEmpty, ear.hush < rate / 5, !(finished || flush) {
                 rest = Array(window[Self.wordStart(window, before: changedAt)...]); again = words.suffix(8)
@@ -179,11 +190,12 @@ actor LiveTranscriber {
             resting = settled && !words.isEmpty || words.isEmpty && ear.quiet > rate * 3 / 5
             if complete { flush = false }
             if closing {
+                marks = []
                 if resting, ear.hush >= rate / 5 { held = window.suffix(rate / 5) }
                 written = again; window = rest; seen = 0; unchanged = 0; lastWords = []; lastText = ""; changedAt = 0; clearAtChange = ear.clear; loudBefore = ear.loud - rest.count; clearBefore = ear.clear - rest.count
                 if !rest.isEmpty { resting = false }
             } else if words.isEmpty, window.count > rate * 3 {
-                window = Array(window.suffix(rate)); seen = window.count; changedAt = min(changedAt, seen)
+                window = Array(window.suffix(rate)); seen = window.count; changedAt = min(changedAt, seen); marks = []
             }
         }
     }
@@ -223,12 +235,17 @@ struct Ear {
     /// The same for sounds about as loud as the voice so far. Breaths, clicks and typing are mostly far below it.
     private(set) var clear = 0, hush = 0
     private var voice: Float = 0
+    /// What is left of a pause, 0.3 s. Shorter runs sentences together, longer breaks them apart (measured in all 14 languages).
+    static let gap = 4800
+    /// Quiet stretches that ended in the latest sound: how long they were, and how many samples ago they ended.
+    private(set) var gaps: [(length: Int, ago: Int)] = []
     mutating func hears(_ x: [Float]) -> Bool {
-        rest += x
+        rest += x; gaps = []
         var heard = false, i = 0
         while i + 320 <= rest.count {
             let level = rest.withUnsafeBufferPointer { vDSP.rootMeanSquare($0[i..<(i + 320)]) }; i += 320
             if level > max(0.0012, floor * 2.5) { run += 1 } else { run = 0 }
+            if run == 2, quiet > Self.gap + 320 { gaps.append((quiet - 320, rest.count - i + 640)) }
             if run >= 2 { heard = true; quiet = 0; loud += 320 } else { quiet += 320 }
             if level > voice { voice += (level - voice) * 0.2 } else if run >= 2 { voice *= 0.9995 }
             if run >= 2, level > voice * 0.1 { clear += 320; hush = 0 } else { hush += 320 }

@@ -14,6 +14,9 @@ struct WordCommitter {
     private static let guardWords = 2
 
     private(set) var tentative = ""
+    var count: Int { committed.count }
+    /// The audio of the first `n` written words has left the window.
+    mutating func forget(_ n: Int) { committed.removeFirst(min(n, committed.count)); previous.removeFirst(min(n, previous.count)) }
 
     static func words(_ s: String) -> [String] { s.split(whereSeparator: \.isWhitespace).map(String.init) }
     static func norm(_ w: String) -> String {
