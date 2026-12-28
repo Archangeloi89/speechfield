@@ -109,6 +109,7 @@ Click the small icon, and one panel opens. That’s the whole app.
 ## And the small things
 
 - **Starts at once.** The microphone is ready before you press the key, so the first word isn’t lost.
+- **Lets you think.** Pause in the middle of a sentence for as long as you like. When you go on, so does the sentence.
 - **Learns your words.** Correct a name in the text, and it’s spelled that way from then on. Or let your own AI write the whole list.
 - **Turns recordings into text.** One file or a whole folder, with speakers and times.
 - **Cleans up.** “Um” and repeated words are left out, unless you want them.
