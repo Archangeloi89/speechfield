@@ -18,7 +18,13 @@ struct WordCommitter {
     /// The audio of the first `n` written words has left the window.
     mutating func forget(_ n: Int) { committed.removeFirst(min(n, committed.count)); previous.removeFirst(min(n, previous.count)) }
 
-    static func words(_ s: String) -> [String] { s.split(whereSeparator: \.isWhitespace).map(String.init) }
+    /// From silence the models sometimes make a lone mark. It is no word: not at the beginning, and not after another end mark.
+    static func words(_ s: String) -> [String] {
+        s.split(whereSeparator: \.isWhitespace).reduce(into: []) { out, w in
+            let isMark = w.unicodeScalars.allSatisfy(closing.contains)
+            if !isMark || out.last?.last.map({ !".!?…".contains($0) }) == true { out.append(String(w)) }
+        }
+    }
     static func norm(_ w: String) -> String {
         let n = w.lowercased().filter { $0.isLetter || $0.isNumber }
         return n.isEmpty ? w : n
