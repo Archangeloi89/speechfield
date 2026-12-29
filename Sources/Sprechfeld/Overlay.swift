@@ -6,6 +6,8 @@ final class OverlayModel: ObservableObject {
     @Published var state = DictationSession.State()
     @Published var levels = [Float](repeating: 0, count: 5)
     @Published var notice: String?
+    /// The app that is listening through Speechfield.
+    @Published var guest: String?
     @Published var button: String?
     /// The main shortcut, for the hint on how to go on.
     var shortcut = ""
@@ -17,9 +19,10 @@ final class OverlayModel: ObservableObject {
 struct OverlayView: View {
     @ObservedObject var model: OverlayModel
     var stop: () -> Void
-    private var needsAttention: Bool { model.notice != nil || (model.state.target == nil && !model.state.searching) || model.state.waiting > 0 || model.state.lost }
+    private var needsAttention: Bool { model.notice != nil || model.guest == nil && (model.state.target == nil && !model.state.searching || model.state.waiting > 0 || model.state.lost) }
     private var title: String {
         if let n = model.notice { return n }
+        if let g = model.guest { return "Listening for \(g)" }
         guard let t = model.state.target else { return model.state.searching ? "Listening" : "Click into a text field" }
         if model.state.lost { return model.state.listening ? "Still listening, nothing is lost. Click back into the field, or press \(model.shortcut) in another one." : "Your words are kept. Click back into the field to insert them." }
         return model.state.waiting > 0 ? "Click back into \(t) to insert the text" : t
@@ -35,12 +38,12 @@ struct OverlayView: View {
                 }.frame(height: 14).animation(.easeOut(duration: 0.09), value: model.levels).accessibilityHidden(true).allowsHitTesting(false)
             }
             Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(needsAttention ? .primary : .secondary)
-                .lineLimit(needsAttention ? 2 : 1).truncationMode(.tail).frame(maxWidth: needsAttention ? 260 : 110).fixedSize().allowsHitTesting(false)
+                .lineLimit(needsAttention ? 2 : 1).truncationMode(.tail).frame(maxWidth: needsAttention || model.guest != nil ? 260 : 110).fixedSize().allowsHitTesting(false)
             if model.notice != nil, let b = model.button { Button(b) { model.act() }.controlSize(.small) }
             if model.notice == nil {
                 Button(action: stop) { Image(systemName: model.state.listening ? "stop.fill" : "xmark").font(.system(size: 9, weight: .bold)) }
-                    .buttonStyle(.borderless).help(model.state.listening ? "Stop dictation" : "Discard the waiting text")
-                    .accessibilityLabel(model.state.listening ? "Stop dictation" : "Discard the waiting text")
+                    .buttonStyle(.borderless).help(model.guest != nil ? "Stop listening" : model.state.listening ? "Stop dictation" : "Discard the waiting text")
+                    .accessibilityLabel(model.guest != nil ? "Stop listening" : model.state.listening ? "Stop dictation" : "Discard the waiting text")
             }
         }
         .padding(.horizontal, 11).frame(minHeight: 26).background(DragArea()).background(.regularMaterial, in: Capsule()).help("Drag to move")
@@ -74,6 +77,8 @@ final class Overlay {
     private var anchor = NSPoint.zero      // middle of the top edge
     private var hide: DispatchWorkItem?
     private var watch: [Any] = []
+    /// While another app listens, the pill never goes away: after a notice it shows that again.
+    var guest: (() -> Void)?
     private let key = "pillTopCenter"
 
     init(stop: @escaping () -> Void) {
@@ -91,7 +96,7 @@ final class Overlay {
             self.anchor = NSPoint(x: self.panel.frame.midX, y: self.panel.frame.maxY)
             UserDefaults.standard.set(NSStringFromPoint(self.anchor), forKey: self.key)
         }
-        watch.append(model.$state.map { _ in }.merge(with: model.$notice.map { _ in }).sink { [weak self] in for wait in [0, 0.06] { DispatchQueue.main.asyncAfter(deadline: .now() + wait) { self?.fit() } } })
+        watch.append(model.$state.map { _ in }.merge(with: model.$notice.map { _ in }, model.$guest.map { _ in }).sink { [weak self] in for wait in [0, 0.06] { DispatchQueue.main.asyncAfter(deadline: .now() + wait) { self?.fit() } } })
     }
 
     /// The middle of the top edge stays put while the pill changes its width.
@@ -119,10 +124,10 @@ final class Overlay {
         if FieldTarget.testFront != nil { panel.alphaValue = 0; panel.ignoresMouseEvents = true }      // tests disturb nobody
         panel.orderFrontRegardless()
     }
-    func close() { hide?.cancel(); panel.orderOut(nil) }
+    func close() { hide?.cancel(); if let guest { show(); guest() } else { panel.orderOut(nil) } }
     func notice(_ text: String, seconds: Double = 4, button: String? = nil, _ act: @escaping () -> Void = {}) {
         show(); model.act = act; model.button = button; model.state = .init(listening: false); model.notice = text
-        let w = DispatchWorkItem { [weak self] in self?.panel.orderOut(nil) }
+        let w = DispatchWorkItem { [weak self] in self?.close() }
         hide = w; DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: w)
     }
 }

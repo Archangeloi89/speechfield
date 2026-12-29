@@ -8,6 +8,7 @@ struct PanelView: View {
     @ObservedObject private var voices = Voices.shared
     @ObservedObject private var recordings = Recordings.shared
     @ObservedObject private var thanks = Thanks.shared
+    @ObservedObject private var access = AppAccess.shared
     var close: () -> Void
     @Environment(\.colorScheme) private var scheme
     private var tint: Color { scheme == .dark ? Color(red: 0.20, green: 0.56, blue: 0.56) : Color(red: 0.10, green: 0.42, blue: 0.43) }
@@ -123,6 +124,12 @@ struct PanelView: View {
                         Button("Add shortcut…") { close(); after { c.recordShortcut() } }
                     }
                     Section("GPU model") { gpuMenu }
+                    if !access.apps.isEmpty {
+                        Section("May listen through Speechfield") {
+                            ForEach(access.apps) { a in Toggle(a.name, isOn: Binding(get: { a.allowed }, set: { access.set(a.id, allowed: $0) })) }
+                        }
+                    }
+                    Toggle("Glow on unfinished words", isOn: $c.glows)
                     Toggle("Open at login", isOn: $c.openAtLogin)
                     Section("Speechfield \(Updater.version), build \(Updater.build)") {
                         if let r = updater.available { Button("Install update (build \(r.build))") { close(); updater.install() }.disabled(updater.isWorking || updater.waiting) }

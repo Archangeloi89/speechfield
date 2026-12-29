@@ -9,11 +9,24 @@ struct WordCommitter {
     private var previous: [String] = []
     private var pendingPunctuation = ""
     private var anythingWritten = false
+    private var sinceEnd = 0, lastCore = ""    // words of the sentence that is being written
     private var carried = false               // the punctuation comes from the previous window
     private static let closing = CharacterSet(charactersIn: ".,;:!?…)]}\"”“»«’")
     private static let guardWords = 2
 
+    static func isMark(_ c: Character) -> Bool { ".,;:!?…。，、！？；：؟،".contains(c) }
+    static func endsSentence(_ s: String) -> Bool { s.contains { ".!?…。！？؟".contains($0) } }
+
     private(set) var tentative = ""
+    /// What a text field may show for now after the released words. Without the last mark, as the model ends every unfinished phrase with one.
+    var guess: String {
+        guard !tentative.isEmpty else { return "" }
+        let w = tentative.split(separator: " ").map(String.init), last = Self.split(w.last!).core
+        let mark = carried && pendingPunctuation == "." && tentative.first?.isLowercase == true ? "" : pendingPunctuation
+        return mark + (anythingWritten ? " " : "") + (w.dropLast() + [last]).joined(separator: " ")
+    }
+    /// The end mark behind the last released word, as heard so far. It is withdrawn when the sentence goes on.
+    var openMark: String { tentative.isEmpty && Self.endsSentence(pendingPunctuation) ? pendingPunctuation : "" }
     var count: Int { committed.count }
     /// The audio of the first `n` written words has left the window.
     mutating func forget(_ n: Int) { committed.removeFirst(min(n, committed.count)); previous.removeFirst(min(n, previous.count)) }
@@ -91,6 +104,7 @@ struct WordCommitter {
             if carried, pendingPunctuation == ".", part.core.first?.isLowercase == true { pendingPunctuation = "" }
             carried = false
             out += pendingPunctuation + (anythingWritten ? " " : "") + part.core
+            sinceEnd = Self.endsSentence(pendingPunctuation) ? 1 : sinceEnd + 1; lastCore = part.core
             pendingPunctuation = part.tail
             anythingWritten = true
             committed.append(h[i])
@@ -100,8 +114,13 @@ struct WordCommitter {
             committed = []; previous = []; tentative = ""; carried = true
         }
         if final {
+            // Now and then the models hear no end in a sentence that trails off. Two words alone may be a name or a search.
+            if anythingWritten, pendingPunctuation.isEmpty, let c = lastCore.last, c.isLetter || c.isNumber {
+                let dense = lastCore.unicodeScalars.contains { (0x3040...0x30ff).contains($0.value) || (0x4e00...0x9fff).contains($0.value) }
+                if sinceEnd >= 3 || dense && lastCore.count >= 5 { pendingPunctuation = dense ? "。" : "." }
+            }
             out += pendingPunctuation
-            pendingPunctuation = ""; carried = false; anythingWritten = false
+            pendingPunctuation = ""; carried = false; anythingWritten = false; sinceEnd = 0; lastCore = ""
         }
         return out
     }

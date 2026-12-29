@@ -13,7 +13,11 @@ import ApplicationServices
     private var busy = false
     private let aside = WindowsAside()
     private var switched: NSObjectProtocol?
+    static var shownInTests = false
     private var last: Place?, calm = 0, tick = 0
+    private let glow = Glow()
+    /// The words in the field that may still change.
+    var guess = "" { didSet { if guess != oldValue { look(again: 4) } } }
 
     init() {
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -21,7 +25,7 @@ import ApplicationServices
         panel.ignoresMouseEvents = true; panel.hidesOnDeactivate = false; panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
         let v = NSView(); v.wantsLayer = true; v.layer?.borderWidth = 1.5; v.layer?.borderColor = NSColor(srgbRed: 0.27, green: 0.62, blue: 0.62, alpha: 0.65).cgColor
-        v.setAccessibilityHidden(true); panel.contentView = v
+        v.layer?.addSublayer(glow.layer); v.setAccessibilityHidden(true); panel.contentView = v
         aside.onChange = { [weak self] in guard let self else { return }; self.calm = 0; if self.aside.active { self.panel.orderOut(nil) } else { self.look() } }
         switched = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
             let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
@@ -30,9 +34,9 @@ import ApplicationServices
     }
 
     func follow(_ f: FieldTarget?) {
-        if f == nil && field == nil || FieldTarget.testFront != nil { return }
+        if f == nil && field == nil || FieldTarget.testFront != nil && !Self.shownInTests { return }
         if let f, let field, CFEqual(f.element, field.element) { return }
-        field = f; timer?.invalidate(); timer = nil; panel.orderOut(nil)
+        glow.clear(); guess = ""; field = f; timer?.invalidate(); timer = nil; panel.orderOut(nil)
         guard let f else { return aside.stop() }
         aside.start()
         queue.async { self.clips = Self.clips(of: f.element) }
@@ -40,21 +44,28 @@ import ApplicationServices
         RunLoop.main.add(t, forMode: .common); timer = t; look()
     }
 
-    private func look() {
+    private func look(again: Int = 0) {
         // A field that stays where it is needs fewer looks.
         tick += 1
-        guard !busy, calm < 10 || tick % 4 == 0, let f = field else { return }
+        guard let f = field, calm < 10 || tick % 4 == 0 || !guess.isEmpty || again > 0 else { return }
+        guard !busy else { if again > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { self.look(again: again) } }; return }
         busy = true
-        let own = panel.windowNumber, front = NSWorkspace.shared.frontmostApplication
+        let own = panel.windowNumber, words = guess, front = NSWorkspace.shared.frontmostApplication
         queue.async {
             let place = WindowsAside.desktopIsInFront(front) ? nil : Self.place(f.element, self.clips), onTop = place.map { Self.isDirectlyAbove(own, $0.window) } ?? false
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.busy = false; if self.field === f { self.show(place, onTop) } } }
+            let spots = place == nil ? [] : f.places(of: words)
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.busy = false; guard self.field === f else { return }
+                self.show(place, onTop)
+                guard let place, words == self.guess else { return }
+                // The app needs a moment to take in new words.
+                if spots.isEmpty, !words.isEmpty, again > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { self.look(again: again - 1) }; return }
+                self.glow.show(spots.map { CGRect(x: $0.minX - place.rect.minX, y: place.rect.maxY - $0.maxY, width: $0.width, height: $0.height) }, in: place.rect.size) } }
         }
     }
 
     private func show(_ p: Place?, _ onTop: Bool) {
         calm = p == last && onTop ? calm + 1 : 0; last = p
-        guard !aside.active, let p, let top = NSScreen.screens.first?.frame.maxY else { return panel.orderOut(nil) }
+        guard !aside.active, let p, let top = NSScreen.screens.first?.frame.maxY else { glow.clear(); return panel.orderOut(nil) }
         let r = NSRect(x: p.rect.minX, y: top - p.rect.maxY, width: p.rect.width, height: p.rect.height)
         if panel.frame != r { panel.setFrame(r, display: true); panel.contentView?.layer?.cornerRadius = min(8, r.height / 2) }
         if panel.level.rawValue != p.level { panel.level = .init(rawValue: p.level) }

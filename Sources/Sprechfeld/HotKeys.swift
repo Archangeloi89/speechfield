@@ -53,25 +53,32 @@ struct Shortcut: Codable, Equatable {
 
 final class HotKeys {
     static let shared = HotKeys()
-    var onPress: (() -> Void)?
-    private var refs: [EventHotKeyRef] = []
+    /// With the key code, so that a hold can be told from a tap.
+    var onPress: ((UInt32) -> Void)?
+    var onRelease: (() -> Void)?
+    private var refs: [EventHotKeyRef] = [], codes: [UInt32: UInt32] = [:]
+    /// Whether the key is down right now, whatever happened to its events.
+    static var isDown: (UInt32) -> Bool = { CGEventSource.keyState(.combinedSessionState, key: CGKeyCode($0)) }
 
     private init() {
-        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
-            DispatchQueue.main.async { HotKeys.shared.onPress?() }
+        let spec = [kEventHotKeyPressed, kEventHotKeyReleased].map { EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0)) }
+        InstallEventHandler(GetApplicationEventTarget(), { _, e, _ in
+            if GetEventKind(e) == UInt32(kEventHotKeyReleased) { DispatchQueue.main.async { HotKeys.shared.onRelease?() }; return noErr }
+            var id = EventHotKeyID()
+            GetEventParameter(e, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
+            DispatchQueue.main.async { HotKeys.shared.onPress?(HotKeys.shared.codes[id.id] ?? .max) }
             return noErr
-        }, 1, &spec, nil, nil)
+        }, 2, spec, nil, nil)
     }
 
     /// Returns the shortcuts macOS refused.
     func register(_ list: [Shortcut]) -> [Shortcut] {
-        refs.forEach { UnregisterEventHotKey($0) }; refs = []
+        refs.forEach { UnregisterEventHotKey($0) }; refs = []; codes = [:]
         return list.enumerated().compactMap { i, s in
             var ref: EventHotKeyRef?
             let id = EventHotKeyID(signature: 0x53505246, id: UInt32(i + 1))
             let r = RegisterEventHotKey(s.keyCode, s.modifiers, id, GetApplicationEventTarget(), 0, &ref)
-            if r == noErr, let ref { refs.append(ref); return nil }
+            if r == noErr, let ref { refs.append(ref); codes[id.id] = s.keyCode; return nil }
             return s
         }
     }

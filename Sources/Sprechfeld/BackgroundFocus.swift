@@ -26,7 +26,7 @@ enum BackgroundFocus {
     }
 
     /// Runs `body` while the window of `element` believes it is active. False: not possible.
-    static func with(_ element: AXUIElement, pid: pid_t, _ body: () -> Void) -> Bool {
+    static func with(_ element: AXUIElement, pid: pid_t, again: Double? = nil, _ body: () -> Void) -> Bool {
         guard let post, let getPSN, let getWindow,
               let w = FieldTarget.value(element, kAXWindowAttribute), CFGetTypeID(w) == AXUIElementGetTypeID() else { return false }
         var window: UInt32 = 0, psn = PSN()
@@ -44,6 +44,8 @@ enum BackgroundFocus {
             _ = send { r in r[0x08] = kind; r[0x3a] = 0x10; for i in 0x20..<0x30 { r[i] = 0xff } }
         }
         usleep(60_000)
+        // Tests only: the window has to believe it for a whole dictation.
+        if let again { let end = Date() + again; while Date() < end { usleep(400_000); _ = active(true) } }
         body()
         usleep(60_000)
         // If the user came back in the meantime, the window really is active now.

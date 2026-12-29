@@ -109,11 +109,13 @@ Click the small icon, and one panel opens. That’s the whole app.
 ## And the small things
 
 - **Starts at once.** The microphone is ready before you press the key, so the first word isn’t lost.
+- **Writes while you speak.** Words appear at once and correct themselves as the sentence takes shape. A soft glow marks the ones that may still change.
 - **Lets you think.** Pause in the middle of a sentence for as long as you like. When you go on, so does the sentence.
 - **Learns your words.** Correct a name in the text, and it’s spelled that way from then on. Or let your own AI write the whole list.
 - **Turns recordings into text.** One file or a whole folder, with speakers and times.
 - **Cleans up.** “Um” and repeated words are left out, unless you want them.
 - **Answers to any key.** A key combination, a mouse button or a button on a remote. Add as many as you like.
+- **Listens for other apps.** An assistant or a notes app can receive your words through Speechfield, if you allow it.
 - **Keeps a history.** Every dictation can be searched and copied, on your Mac only.
 
 ## Install
@@ -134,6 +136,7 @@ Speechfield is signed with a Developer ID and notarized by Apple. It opens at lo
 <br>
 
 - **Start and stop** with the same shortcut. Click into another field and press it there, and the dictation moves along.
+- **Unfinished words** appear at once, with a soft glow, and may still change. In a pause, the full stop or question mark appears too. If you go on, it makes way for the rest of the sentence. The glow can be turned off in the gear menu.
 - **Return** waits for the last word and its full stop, then sends the message or begins the new line.
 - **Nothing interrupts you.** When a menu, a picture or another page takes the field away, Speechfield keeps listening. Your words wait. Click back into the field to go on, or into another one and press the shortcut. Stopped already? The shortcut always begins a new dictation.
 - **Nothing is lost.** If a field cannot take text in the background, the words wait until you click back into it. Every dictation is also in the searchable **History**.
@@ -174,6 +177,21 @@ Choose **Transcribe recordings…** and pick files or a folder. Each recording g
 
 </details>
 
+<details>
+<summary><b>Other apps</b></summary>
+<br>
+
+Another app on your Mac can let Speechfield do the listening: an assistant you talk to, for example. It asks once, and you decide. While it listens, the pill shows its name. The app receives the words, never the sound, and nothing goes into the history.
+
+- **Tap** the shortcut, and you dictate as always. The app waits until you are done.
+- **Hold** it for half a second, and you call the app that waits for you, or end its listening.
+
+If no app asks, none of this appears, and the shortcut only dictates. To take a permission back, open the gear menu.
+
+**For developers:** two messages over a local socket are enough, and there is nothing to install. See [Use Speechfield in your app](docs/app-access.md).
+
+</details>
+
 ## Languages and models
 
 Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish and Vietnamese.
@@ -200,12 +218,13 @@ Newer models come with app updates, once they have been tested with Speechfield.
 
 - **Your voice stays on your Mac**, and so do the text and the history. Dictated audio is not saved.
 - **To spell names correctly**, Speechfield reads the visible text of the window you dictate into. To learn from corrections, it looks at that field for up to five minutes afterwards. Only the words it learned are kept.
+- **Other apps** hear nothing unless you allow them, one by one. They receive words, never sound.
 - **Two connections, nothing else:** Hugging Face for the models, and GitHub once a day for updates. Neither receives anything about you beyond what any download reveals, such as your IP address. There are no analytics.
 - **The vocabulary and saved voices** go to your own iCloud Drive if you use it. Voices stay on this Mac if you turn off syncing.
 
 ## Good to know
 
-- Microsoft Word does not reveal its text to other apps. Dictation works there, but Speechfield cannot learn from corrections or add the space before the first word.
+- Microsoft Word does not reveal its text to other apps. Dictation works there, but words appear only once they are final, and Speechfield cannot learn from corrections or add the space before the first word.
 - Speech recognition makes mistakes. Read important text once more before you send it.
 
 ## Support my work

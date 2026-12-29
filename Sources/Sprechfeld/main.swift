@@ -22,6 +22,10 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
         }
     }
     _ = Learner.shared
+    if args.contains("--front"), let target { FieldTarget.testFront = target.pid }
+    if let f = args.firstIndex(of: "--front-until") { FieldTarget.testFront = target?.pid; DispatchQueue.main.asyncAfter(deadline: .now() + Double(args[f + 1])!) { print("left the app"); FieldTarget.testFront = 1 } }
+    // A browser behind the other windows believes it is in front for the whole test.
+    if args.contains("--awake"), let target { FieldTarget.testFront = target.pid; Thread.detachNewThread { _ = BackgroundFocus.with(target.element, pid: target.pid, again: 120) {} }; usleep(300_000) }
     let session = DictationSession(target: target)
     // The run loop below must own the main thread, so nothing here may be awaited.
     let myVoice = args.contains("--only-me") ? Voices.shared.allowed.flatMap(\.prints) : []
@@ -40,6 +44,10 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
     session.run(LiveTranscriber(), clean: true, useFull: !args.contains("--nano"),
                 allowed: myVoice, others: Voices.shared.others.flatMap(\.prints),
                 languages: Set(args.firstIndex(of: "--language").map { args[$0 + 1].components(separatedBy: "+") } ?? []), playing: args.contains("--playing"), microphone: args.contains("--loudness") ? "test" : "")
+    if let p = args.firstIndex(of: "--phantom"), let at = Double(args[p + 1]) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + at) { session.testGuess("Okay") }
+        DispatchQueue.global().asyncAfter(deadline: .now() + at + 0.4) { session.testGuess("") }
+    }
     if let m = args.firstIndex(of: "--move"), let pid = pid_t(args[m + 1]) {
         DispatchQueue.global().asyncAfter(deadline: .now() + (args.firstIndex(of: "--at").flatMap { Double(args[$0 + 1]) } ?? 7)) {
             if case .field(let f) = FieldTarget.current(pid: pid) { print("move: \(session.move(to: f)), again: \(session.move(to: f))") } else { print("move: no field") }
@@ -59,6 +67,17 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
         sleep(12); print("text still waiting after 8 s"); session.abandon()
     }
     RunLoop.main.run()
+}
+
+// Test mode: the frame and the shimmer over the last words of a field.  --glow <pid> <seconds> <words> [<words>…], half a second each
+if let i = CommandLine.arguments.firstIndex(of: "--glow"), let pid = pid_t(CommandLine.arguments[i + 1]) {
+    setvbuf(stdout, nil, _IOLBF, 0); let a = CommandLine.arguments
+    NSApplication.shared.setActivationPolicy(.prohibited); FieldOutline.shownInTests = true
+    guard case .field(let f) = FieldTarget.current(pid: pid) else { print("no field"); exit(3) }
+    let o = FieldOutline(); o.follow(f)
+    for (k, w) in a[(i + 3)...].enumerated() { DispatchQueue.main.asyncAfter(deadline: .now() + 1 + Double(k) * 0.5) { let t = Date(); print(w, f.places(of: w), "in", Int(Date().timeIntervalSince(t) * 1000), "ms"); o.guess = w } }
+    DispatchQueue.main.asyncAfter(deadline: .now() + Double(a[i + 2])!) { exit(0) }
+    print("panel", o.panel.windowNumber); NSApp.run()
 }
 
 // Test mode: the real shortcut, with a file in place of the microphone and a named app in front.
@@ -83,6 +102,57 @@ if let i = CommandLine.arguments.firstIndex(of: "--presses") {
     let end = a.firstIndex(of: "--until").map { Double(a[$0 + 1])! } ?? times.last! + 4
     for t in stride(from: 1.5, to: end, by: 3) { at(t, "state") {} }
     at(end, "end") { History.shared.flush(); FullModel.shared.shutDown(); exit(0) }
+    RunLoop.main.run()
+}
+
+// Test mode: another app listens, with a file in place of the microphone. The socket comes from SPRECHFELD_SOCKET.
+//   Speechfield --guest <file.wav> <pid of a field> <seconds> [--yes | --no] [--press s] [--toggle s] [--x s] [--notice s] [--revoke s]
+//     [--key from-to] a real key, F20, with key repeat; [--opt] as ⌥F20, whose ⌥ is let go first
+if let i = CommandLine.arguments.firstIndex(of: "--guest") {
+    setvbuf(stdout, nil, _IOLBF, 0)
+    guard ProcessInfo.processInfo.environment["SPRECHFELD_SOCKET"] != nil else { print("SPRECHFELD_SOCKET is missing"); exit(2) }
+    let a = CommandLine.arguments, file = try AVAudioFile(forReading: URL(fileURLWithPath: a[i + 1]), commonFormat: .pcmFormatFloat32, interleaved: false)
+    let pcm = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
+    try file.read(into: pcm)
+    Microphone.testSound = Array(UnsafeBufferPointer(start: pcm.floatChannelData![0], count: Int(pcm.frameLength)))
+    FieldTarget.testFront = pid_t(a[i + 2])
+    AppAccess.testAnswer = a.contains("--yes")
+    let c = Controller(), t0 = Date(); AppAccess.shared.start(c)
+    func at(_ o: String, _ act: @escaping @MainActor () -> Void) {
+        for k in a.indices where a[k] == o { DispatchQueue.main.asyncAfter(deadline: .now() + Double(a[k + 1])!) { MainActor.assumeIsolated { act(); print(String(format: "%5.2fs %@", Date().timeIntervalSince(t0), o)) } } }
+    }
+    at("--press") { c.press() }; at("--toggle") { c.toggle() }; at("--x") { c.overlayButton() }; at("--notice") { c.overlay.notice("Something else", seconds: 1) }
+    at("--revoke") { AppAccess.shared.apps.forEach { AppAccess.shared.set($0.id, allowed: false) } }
+    Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in MainActor.assumeIsolated {
+        let m = c.overlay.model
+        print(String(format: "%5.2fs state: guest %@, dictating %@, pill %@ '%@', in history %d", Date().timeIntervalSince(t0), c.guest?.name ?? "-", "\(c.dictating)", "\(c.overlay.panel.isVisible)", m.notice ?? m.guest.map { "Listening for " + $0 } ?? m.state.target ?? "-", History.shared.entries.count))
+    } }
+    if a.contains("--key") {
+        let opt = a.contains("--opt"), f20 = Shortcut(keyCode: 90, modifiers: opt ? UInt32(2048) : 0, name: "F20")
+        print("refused:", HotKeys.shared.register([Shortcut(keyCode: 80, modifiers: 0, name: "F19"), f20]).map(\.name))
+        HotKeys.shared.onPress = { k in let t = Date(); c.press(key: k); print(String(format: "%5.2fs pressed %d, took %.0f ms", Date().timeIntervalSince(t0), k, Date().timeIntervalSince(t) * 1000)) }
+        HotKeys.shared.onRelease = { print(String(format: "%5.2fs released", Date().timeIntervalSince(t0))); c.notHeld() }
+        var keys: [(at: Double, send: () -> Void)] = []
+        func post(_ k: CGKeyCode, _ down: Bool, _ t: Double, again: Bool = false) {
+            keys.append((t, {
+                let e = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: k, keyDown: down)
+                e?.flags = opt && (k == 90 || down) ? .maskAlternate : []; if again { e?.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
+                e?.post(tap: .cghidEventTap)
+                if !again { print(String(format: "%5.2fs key %d %@", Date().timeIntervalSince(t0), k, down ? "down" : "up")) }
+            }))
+        }
+        for k in a.indices where a[k] == "--key" {
+            let p = a[k + 1].components(separatedBy: "-").compactMap(Double.init)
+            if opt { post(58, true, p[0] - 0.05); post(58, false, p[1] - 0.05) }
+            post(90, true, p[0]); post(90, false, p[1])
+            for r in stride(from: p[0] + 0.4, to: p[1] - 0.1, by: 0.1) { post(90, true, r, again: true) }
+        }
+        // One after the other: timers may come late and in another order.
+        let list = keys.sorted { $0.at < $1.at }
+        Thread.detachNewThread { for k in list { usleep(UInt32(max(0, k.at - Date().timeIntervalSince(t0)) * 1e6)); k.send() } }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + Double(a[i + 3])!) { print("apps", AppAccess.shared.apps.map { "\($0.id) \($0.name) \($0.allowed)" }); History.shared.flush(); FullModel.shared.shutDown(); exit(0) }
+    if a.contains("--key") { NSApplication.shared.setActivationPolicy(.prohibited); NSApp.run() }
     RunLoop.main.run()
 }
 

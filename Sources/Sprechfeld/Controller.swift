@@ -19,6 +19,7 @@ import SwiftUI
     @Published var languages: Set<String> { didSet { prefs.set(Languages.sorted(languages), forKey: "languages") } }
     @Published var onlyAllowed: Bool { didSet { prefs.set(onlyAllowed, forKey: "onlyMe"); if onlyAllowed { Task { try? await VoicePrint.shared.load() } } } }
     @Published var cancelsPlayback: Bool { didSet { prefs.set(cancelsPlayback, forKey: "cancelsPlayback"); readyMicrophone() } }
+    @Published var glows: Bool { didSet { prefs.set(glows, forKey: "glow"); if !glows { outline.guess = "" } } }
     @Published var clean: Bool { didSet { prefs.set(clean, forKey: "clean") } }
     @Published var microphoneUID: String { didSet { prefs.set(microphoneUID, forKey: "microphone"); readyMicrophone() } }
     @Published private(set) var shortcut = Shortcut.optionSpace
@@ -36,8 +37,10 @@ import SwiftUI
     private let transcriber = LiveTranscriber()
     private let microphone = Microphone()
     private(set) var session: DictationSession?
+    /// Another app that listens through Speechfield, see AppAccess.
+    @Published var guest: Guest?
     private var returnKey: ReturnKey?
-    private var levelTimer: Timer?
+    var levelTimer: Timer?
     private let outline = FieldOutline()
     private(set) lazy var overlay = Overlay { [weak self] in self?.overlayButton() }
 
@@ -49,6 +52,7 @@ import SwiftUI
         onlyAllowed = prefs.bool(forKey: "onlyMe")
         cancelsPlayback = prefs.object(forKey: "cancelsPlayback") as? Bool ?? true
         clean = prefs.object(forKey: "clean") as? Bool ?? true
+        glows = prefs.object(forKey: "glow") as? Bool ?? true
         microphoneUID = prefs.string(forKey: "microphone") ?? ""
         func saved<T: Decodable>(_ k: String) -> T? { prefs.data(forKey: k).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
         shortcut = saved("mainShortcut") ?? .optionSpace
@@ -56,7 +60,8 @@ import SwiftUI
     }
 
     func start() {
-        HotKeys.shared.onPress = { [weak self] in self?.press() }
+        HotKeys.shared.onPress = { [weak self] in self?.press(key: $0) }
+        HotKeys.shared.onRelease = { [weak self] in self?.notHeld() }
         registerShortcuts(); refresh()
         // On from the first launch, but only once: whoever turns it off is not asked again.
         if !prefs.bool(forKey: "loginSetUp"), Bundle.main.bundlePath.hasPrefix("/Applications/") || Bundle.main.bundlePath.hasPrefix(NSHomeDirectory() + "/Applications/") {
@@ -65,12 +70,13 @@ import SwiftUI
         }
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
         let idle = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { if self?.session == nil { FullModel.shared.unloadIfIdle(for: 600) } }
+            MainActor.assumeIsolated { if self?.session == nil, self?.guest == nil { FullModel.shared.unloadIfIdle(for: 600) } }
         }
         idle.tolerance = 30
-        Updater.shared.isBusy = { [weak self] in self?.session != nil || Recordings.shared.progress != nil || Enrollment.isRecording }
+        Updater.shared.isBusy = { [weak self] in self?.session != nil || self?.guest != nil || Recordings.shared.progress != nil || Enrollment.isRecording }
         Updater.shared.notify = { [weak self] s, button, act in if self?.session == nil { self?.overlay.notice(s, seconds: button == nil ? 4 : 12, button: button, act) } }
         Updater.shared.start()
+        AppAccess.shared.start(self)
         if let a = NSWorkspace.shared.frontmostApplication { FieldTarget.prepare(a) }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { n in
             if AXIsProcessTrusted(), let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication { FieldTarget.prepare(a) }
@@ -98,7 +104,7 @@ import SwiftUI
         microphone.cancelsPlayback = cancelsPlayback
     }
     private func readyMicrophone() {
-        guard !needsMicrophone, session == nil else { return }
+        guard !needsMicrophone, session == nil, guest == nil else { return }
         setUpMicrophone(); microphone.keepReady()
     }
 
@@ -113,7 +119,7 @@ import SwiftUI
         }
     }
     /// False while the model is at work.
-    var canRemoveFull: Bool { !dictating && session == nil && recordings.progress == nil }
+    var canRemoveFull: Bool { !dictating && session == nil && guest == nil && recordings.progress == nil }
     private let recordings = Recordings.shared
     /// Also cancels its download.
     func removeFull() {
@@ -133,6 +139,7 @@ import SwiftUI
         readyMicrophone()
     }
 
+    private var microphoneKey: String { microphoneUID.isEmpty ? "\(InputDevice.standard(input: true))" : microphoneUID }
     var microphoneName: String { microphones.first { $0.uid == microphoneUID }?.name ?? "System default" }
 
     func openPermission(_ pane: String) {
@@ -143,12 +150,63 @@ import SwiftUI
 
     /// The shortcut. Pressed again in another text field, the dictation moves there; anywhere else it ends.
     /// Once it has been stopped, the shortcut always begins a new one.
-    func press() {
+    /// While another app listens, a tap dictates all the same and the app waits; keeping the shortcut down ends its listening. `key`: the key on the keyboard that was pressed, which may stay down.
+    func press(key: UInt32? = nil) {
+        notHeld()
+        if guest?.isListening == true || guest?.paused == true { return pressBesideGuest(key) }
         if let session, dictating, case .field(let f) = FieldTarget.current(), session.move(to: f) { return }
-        toggle()
+        guard let key, AppAccess.shared.isAwaited else { return toggle() }
+        let since = Date(), last = session
+        toggle(remembering: true)
+        if let s = session, s !== last, dictating { hold(key, since, s) }
     }
 
-    func toggle() {
+    private func pressBesideGuest(_ key: UInt32?) {
+        if let key { waitForHold(key) }
+        if let session, dictating, case .field(let f) = FieldTarget.current(), session.move(to: f) { return }
+        let last = session
+        toggle()
+        if session !== last { fresh = session }
+        resumeGuest()       // only if no dictation has begun
+    }
+    /// The dictation this very press has begun: a hold takes it back.
+    private weak var fresh: DictationSession?
+    /// Whether the key stays down is not decided yet.
+    private(set) var holdIsOpen = false
+    private var holds = 0
+    private func waitForHold(_ key: UInt32) {
+        holdIsOpen = true; holds += 1; fresh = nil
+        let n = holds, since = Date()
+        Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [weak self] t in MainActor.assumeIsolated {
+            guard let self, self.holds == n else { return t.invalidate() }
+            let down = HotKeys.isDown(key)
+            guard !down || Date().timeIntervalSince(since) >= 0.5 else { return }
+            t.invalidate(); self.holdIsOpen = false
+            guard down else { return self.resumeGuest() }
+            if let s = self.fresh, self.session === s, s.vanish() { self.release(); self.overlay.close() }
+            else if self.dictating { self.toggle() }
+            self.endGuest("closed")
+        } }
+    }
+
+    // An app is waiting to be called: keeping the shortcut down for half a second calls it. The dictation has begun
+    // meanwhile, so a tap is as fast as ever.
+    private final class Hold { let key: UInt32, since: Date, session: DictationSession; init(_ k: UInt32, _ d: Date, _ s: DictationSession) { key = k; since = d; session = s } }
+    private var held: Hold?
+    func notHeld() { held?.session.audio.forget(); held = nil }
+    private func hold(_ key: UInt32, _ since: Date, _ s: DictationSession) {
+        let h = Hold(key, since, s); held = h
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, 0.5 + since.timeIntervalSinceNow)) { [weak self] in MainActor.assumeIsolated {
+            guard let self, self.held === h else { return }
+            // In a password field the dictation has already ended by itself.
+            guard HotKeys.isDown(key), AppAccess.shared.isAwaited, self.guest == nil, self.session == nil || self.session === s && self.dictating, s.vanish() else { return self.notHeld() }
+            self.held = nil
+            if self.session != nil { self.release(microphoneStays: true) }
+            AppAccess.shared.call(sound: s.audio, key: key, since: since)
+        } }
+    }
+
+    func toggle(remembering: Bool = false) {
         if let session, dictating { microphone.stop(); session.stopListening(); dictating = false; return }
         // The last one may still be writing, or waiting for its field. It must never hold up the next one.
         if let session { session.makeWay(); release() }
@@ -167,10 +225,13 @@ import SwiftUI
         }
         if needsMicrophone { overlay.notice("Allow Speechfield to use the microphone first", seconds: 8); return openPermission("Microphone") }
         guard LiveTranscriber.isInstalled else { return overlay.notice(Models.shared.status ?? "The speech model is still downloading", seconds: 6) }
+        // The user's own dictation always comes first.
+        pauseGuest()
         // The microphone comes first, so the first word is not lost. The rest follows while the user already speaks.
         let s = DictationSession()
+        if remembering { s.audio.remember() }
         setUpMicrophone()
-        do { try microphone.start(into: s.audio) } catch { return overlay.notice(error.localizedDescription) }
+        do { try microphone.start(into: s.audio) } catch { overlay.notice(error.localizedDescription); return resumeGuest() }
         session = s; dictating = true
         overlay.model.shortcut = shortcut.name; overlay.show(); overlay.model.state = .init(searching: true)
         Learner.shared.stop()
@@ -178,6 +239,7 @@ import SwiftUI
             MainActor.assumeIsolated { if let self, self.session === s { self.overlay.model.state = state; self.returnKey?.pid = state.pid
                 self.outline.follow(state.listening ? state.field : nil) } }
         }
+        s.onGuess = { [weak self, weak s] g in MainActor.assumeIsolated { if let self, self.session === s { self.outline.guess = self.glows ? g : "" } } }
         s.onEnd = { [weak self, weak s] text, error in
             MainActor.assumeIsolated {
                 guard let self, self.session === s else { return }
@@ -191,33 +253,48 @@ import SwiftUI
                     // Nobody pressed stop or Return, so it must not pass unnoticed.
                     self.overlay.notice("Message sent, dictation ended", seconds: 5); NSSound(named: "Tink")?.play()
                 } else { self.overlay.close() }
+                self.resumeGuest()
             }
         }
-        levelTimer = .scheduledTimer(withTimeInterval: 0.09, repeats: true) { [weak self, weak s] _ in
-            MainActor.assumeIsolated { self?.overlay.model.push(s?.audio.level ?? 0) }
-        }
+        watchLevel(of: s.audio)
         // What happened to the field, never what was said: `log show --predicate 'subsystem == "com.jirirose.sprechfeld"'`
-        s.log = { if !$0.hasPrefix("commit") { Self.diary.notice("\($0, privacy: .public)"); if FieldTarget.testFront != nil { print("   ", $0) } } }
+        s.log = { if !$0.hasPrefix("commit"), !$0.hasPrefix("upd ") { Self.diary.notice("\($0, privacy: .public)"); if FieldTarget.testFront != nil { print("   ", $0) } } }
         clicks = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak s] _ in s?.clicked() }
         // Return first completes the text, then sends it.
         let key = ReturnKey { [weak s] flags in s?.returnPressed(held: true, flags) }
         if key.start() { returnKey = key }
         s.run(transcriber, clean: clean, useFull: useFull, allowed: onlyAllowed ? Voices.shared.allowed.flatMap(\.prints) : [], others: Voices.shared.others.flatMap(\.prints),
               languages: languages, playing: cancelsPlayback ? nil : false,
-              microphone: microphoneUID.isEmpty ? "\(InputDevice.standard(input: true))" : microphoneUID)
+              microphone: microphoneKey)
         DispatchQueue.main.async { self.refresh() }
     }
 
+    func watchLevel(of a: AudioBuffer16k) {
+        levelTimer = .scheduledTimer(withTimeInterval: 0.09, repeats: true) { [weak self, weak a] _ in
+            MainActor.assumeIsolated { self?.overlay.model.push(a?.level ?? 0) }
+        }
+    }
+
+    // For an app that listens through Speechfield: the same microphone, model and settings.
+    func startMicrophone(into a: AudioBuffer16k) -> Bool { setUpMicrophone(); return (try? microphone.start(into: a)) != nil }
+    func stopMicrophone() { microphone.stop(); levelTimer?.invalidate() }
+    func transcribe(_ a: AudioBuffer16k, onPause: @escaping @Sendable (Double, String) -> Void, onUpdate: @escaping @Sendable (LiveTranscriber.Update) -> Void) async throws {
+        try await transcriber.run(source: a, clean: clean, useFull: useFull, allowed: onlyAllowed ? Voices.shared.allowed.flatMap(\.prints) : [], others: Voices.shared.others.flatMap(\.prints),
+                                  languages: languages, playing: cancelsPlayback ? nil : false, microphone: microphoneKey, onPause: onPause, onUpdate: onUpdate)
+    }
+
     /// Lets go of the dictation and of everything that belongs to it.
-    private func release() {
+    private func release(microphoneStays: Bool = false) {
         if let m = clicks { NSEvent.removeMonitor(m); clicks = nil }
-        microphone.stop(); levelTimer?.invalidate(); session = nil; dictating = false
+        if !microphoneStays { microphone.stop() }
+        levelTimer?.invalidate(); session = nil; dictating = false
         outline.follow(nil); returnKey?.stop(); returnKey = nil
     }
 
     private var clicks: Any?
     private static let diary = Logger(subsystem: "com.jirirose.sprechfeld", category: "dictation")
     func overlayButton() {
+        if guest != nil, session == nil, overlay.model.notice == nil { return endGuest("closed") }
         guard let session else { return overlay.close() }
         if dictating, overlay.model.state.lost { microphone.stop(); session.stopForGood(); dictating = false }
         else if dictating { toggle() } else if overlay.model.state.lost { session.stopForGood() } else { session.abandon() }

@@ -46,7 +46,7 @@ actor LiveTranscriber {
         return new
     }
 
-    struct Update { let commit: String; let tentative: String; var complete = false }
+    struct Update { let commit: String; let tentative: String; var guess = ""; var complete = false }
 
     func nano(_ audio: [Float], language: String?, clean: Bool, scripts: Scripts?) async throws -> String {
         func read(_ m: CoherePipeline.LoadedModels, _ language: String?) async throws -> String {
@@ -62,7 +62,7 @@ actor LiveTranscriber {
     /// Runs until `source` is finished and drained.
     func run(source: AudioBuffer16k, clean: Bool, useFull: Bool, allowed: [[Float]], others: [[Float]] = [], languages: Set<String> = [],
              playing: Bool? = false, microphone: String = "",
-             onUpdate: @escaping @Sendable (Update) -> Void) async throws {
+             onPause: (@Sendable (Double, String) -> Void)? = nil, onUpdate: @escaping @Sendable (Update) -> Void) async throws {
         let useFull = useFull && FullModel.isInstalled      // Nano takes over while the GPU model downloads
         if useFull { Task { try? await FullModel.shared.load() } }
         // One language is also named to the model, which helps it with short sentences.
@@ -105,8 +105,11 @@ actor LiveTranscriber {
         var loudBefore = 0, clearBefore = 0   // what was heard before this window began
         var written: [String] = []        // the last words before a stretch that is read again
         var flush = false                 // write everything said so far, then go on
+        var lastGuess = ""
+        var showsMark = false             // the speaker paused, so the end mark is shown until the sentence goes on
         var returnAt = Date?.none           // Return was pressed, but the last sound may still be on its way
         while true {
+            if Task.isCancelled { return }
             var (fresh, finished, wanted) = source.take()
             if wanted, returnAt == nil { returnAt = Date() }
             if playing != false {
@@ -116,6 +119,7 @@ actor LiveTranscriber {
             if gate != nil { fresh = await gate!.feed(fresh, finished: finished || flush) }
             // Nothing new to read in a pause: the models rest until something is audible again.
             let audible = ear.hears(fresh)
+            if let onPause, ear.clear > 0 { onPause(Double(ear.hush) / Double(rate), lastText.last.map { ".!?…,:;".contains($0) ? String($0) : "" } ?? "") }
             // Return often comes with the last syllable, and the microphone hands its sound over a little late.
             if let t = returnAt, finished || ear.quiet >= rate * 3 / 10 || ear.hush >= rate * 7 / 10 || Date().timeIntervalSince(t) > (ear.quiet >= rate * 3 / 20 ? 0.12 : 0.45) { flush = true; returnAt = nil }
             if resting, !audible {
@@ -142,7 +146,8 @@ actor LiveTranscriber {
                 let end = window.count - ear.hush, whole = end > 0 && seen >= end + rate / 5
                 // Words from noise alone have to last longer, so something must have been heard.
                 if whole, unchanged > 0, ear.hush >= rate / 2, ear.clear - clearBefore >= rate / 5, !committer.tentative.isEmpty {
-                    onUpdate(Update(commit: committer.update(lastText, settled: true, closing: false, final: false), tentative: ""))
+                    let commit = committer.update(lastText, settled: true, closing: false, final: false); showsMark = true; lastGuess = committer.openMark
+                    onUpdate(Update(commit: commit, tentative: "", guess: committer.openMark))
                 }
                 if window.count - seen < step, whole && (unchanged > 0 || window.count - seen < rate / 8) || end <= 0 || ear.hush < rate / 5 {
                     try await Task.sleep(for: .milliseconds(20)); continue
@@ -165,7 +170,13 @@ actor LiveTranscriber {
             // From a breath, a click or the last trace of a word the models make "Thank you", "Okay" or some similar word.
             // Only once the voice is known: a very quiet microphone must not lose anything.
             let trace = clearBefore > rate && ear.clear - clearBefore < rate * 4 / 25 && ear.loud - loudBefore < rate * 4 / 5
-            let text = resting ? lastText : trace || window.count < rate / 5 || lastWords.isEmpty && Self.isDigitalSilence(window) ? "" : WordCommitter.dropping(written, from: try await read(finished || flush ? Self.withPause(window, ear.hush) : window))
+            var text = resting ? lastText : trace || window.count < rate / 5 || lastWords.isEmpty && Self.isDigitalSilence(window) ? "" : WordCommitter.dropping(written, from: try await read(finished || flush ? Self.withPause(window, ear.hush) : window))
+            // No end mark at the very end or in a pause: read once more with a longer pause, which mostly brings it out.
+            let isPause = !resting && ear.hush >= rate / 2 && unchanged + window.count - seen >= rate * 4 / 5 && WordCommitter.words(text).map(WordCommitter.norm) == lastWords
+            if finished || flush || isPause, rest.isEmpty, let c = text.last, c.isLetter || c.isNumber {
+                let second = WordCommitter.dropping(written, from: try await read(window + (0..<rate).map { _ in Float.random(in: -0.0003...0.0003) }))
+                if WordCommitter.words(second).map(WordCommitter.norm) == WordCommitter.words(text).map(WordCommitter.norm) { text = second }
+            }
             var again: [String] = []
             let words = WordCommitter.words(text).map(WordCommitter.norm)
             if words != lastWords { changedAt = window.count; clearAtChange = ear.clear }
@@ -173,6 +184,7 @@ actor LiveTranscriber {
             else if rest.isEmpty, !words.isEmpty, ear.clear - clearAtChange > rate * 8 / 5, changedAt < window.count {
                 rest = Array(window[Self.wordStart(window, before: changedAt)...]); rescues += 1; again = words.suffix(8)
             }
+            let lost = words.count + 1 < lastWords.count
             unchanged = words == lastWords ? unchanged + window.count - seen : 0
             let settled = unchanged >= rate * 4 / 5
             let long = window.count > rate * 28 && unchanged >= step
@@ -185,7 +197,11 @@ actor LiveTranscriber {
             lastWords = words; lastText = text; seen = window.count
             let closing = complete || forced || (long && !words.isEmpty)
             let commit = committer.update(text, settled: settled, closing: closing, final: complete)
-            onUpdate(Update(commit: commit, tentative: committer.tentative, complete: complete))
+            if settled, ear.hush >= rate / 2 { showsMark = true } else if !commit.isEmpty || !committer.tentative.isEmpty { showsMark = false }
+            // Now and then the newest words are missing from a single reading. They only disappear when the next one confirms it.
+            let guess = lost && commit.isEmpty && !closing ? lastGuess : showsMark ? committer.openMark : committer.guess
+            lastGuess = guess
+            onUpdate(Update(commit: commit, tentative: committer.tentative, guess: guess, complete: complete))
             if last { return }
             resting = settled && !words.isEmpty || words.isEmpty && ear.quiet > rate * 3 / 5
             if complete { flush = false }
@@ -265,8 +281,14 @@ final class AudioBuffer16k: @unchecked Sendable {
     var level: Float { lock.withLock { _level } }
     func append(_ s: [Float]) {
         let rms = s.isEmpty ? 0 : vDSP.rootMeanSquare(s)
-        lock.withLock { samples += s; _level = rms }
+        lock.withLock { samples += s; memory? += s; _level = rms }
     }
+    /// While it is still open whom this sound is for, a second copy is kept from the first moment on.
+    private var memory: [Float]?
+    func remember() { lock.withLock { memory = [] } }
+    @discardableResult func forget() -> [Float] { lock.withLock { defer { memory = nil }; return memory ?? [] } }
+    /// Sound from before this buffer was open.
+    func begin(with s: [Float]) { lock.withLock { samples = s + samples } }
     func finish() { lock.withLock { done = true } }
     /// Asks for everything said so far to be written now.
     func requestFlush() { lock.withLock { flush = true } }

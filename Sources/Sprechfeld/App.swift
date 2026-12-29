@@ -19,7 +19,7 @@ import SwiftUI
         popover.behavior = .transient; popover.delegate = self
         popover.contentViewController = NSHostingController(rootView: PanelView(c: controller) { [weak self] in self?.popover.performClose(nil) })
         (popover.contentViewController as? NSHostingController<PanelView>)?.sizingOptions = .preferredContentSize
-        watch = controller.$dictating.combineLatest(Updater.shared.$available).sink { [weak self] on, update in self?.item.button?.image = Mark.menuBar(recording: on, update: update != nil) }
+        watch = controller.$dictating.combineLatest(Updater.shared.$available, controller.$guest).sink { [weak self] on, update, guest in self?.item.button?.image = Mark.menuBar(recording: on || guest != nil, update: update != nil) }
         controller.start()
     }
 

@@ -13,11 +13,26 @@ final class Microphone {
         private var buffer: AudioBuffer16k?, arrived = false
         var hasSound: Bool { lock.withLock { arrived } }
         func open(_ b: AudioBuffer16k?) { lock.withLock { buffer = b; arrived = false } }
-        func append(_ s: [Float]) { lock.withLock { arrived = true; return buffer }?.append(s) }
+        /// Within the lock: once another buffer is open, nothing more reaches the old one.
+        func append(_ s: [Float]) { lock.withLock { arrived = true; buffer?.append(s) } }
     }
     private let sink = Sink()
-    private var engine: AVAudioEngine?                        // running
-    private var ready: (engine: AVAudioEngine, setup: Setup)? // set up, microphone off
+    private var engine: AVAudioEngine? {                      // running
+        didSet { if let o = oldValue, o !== engine, o !== ready?.engine { Self.retire(o) } }
+    }
+    private var ready: (engine: AVAudioEngine, setup: Setup)? { // set up, microphone off
+        didSet { if let o = oldValue?.engine, o !== engine, o !== ready?.engine { Self.retire(o) } }
+    }
+    /// macOS may still be telling an engine about a change of the sound devices. Letting go of it in that moment crashes
+    /// inside AVFAudio, so old engines are kept, switched off, until the devices have been calm for ten seconds.
+    private static var retired: [AVAudioEngine] = [], letGo: DispatchWorkItem?
+    private static func retire(_ e: AVAudioEngine? = nil) {
+        if let e { retired.append(e) }
+        letGo?.cancel()
+        guard !retired.isEmpty else { return }
+        let w = DispatchWorkItem { retired = [] }
+        letGo = w; DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: w)
+    }
     private var preparing: Setup?
     private var keepsReady = false
     private var observer: NSObjectProtocol?
@@ -39,12 +54,15 @@ final class Microphone {
                      output: InputDevice.standard(input: false), cancels: cancelsPlayback)
     }
 
+    /// What the running engine was set up for.
+    private var current: Setup?
+
     /// Keeps an engine set up from now on, also after the sound devices change or the Mac wakes up.
     func keepReady() {
         guard Self.testSound == nil else { return }
         if !keepsReady {
             keepsReady = true
-            InputDevice.onStandardChange { [weak self] in self?.prepare() }
+            InputDevice.onStandardChange { [weak self] in Self.retire(); self?.prepare() }
             NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.ready = nil; self?.prepare() }
             }
@@ -59,7 +77,7 @@ final class Microphone {
         DispatchQueue.global(qos: .userInitiated).async { [sink] in
             let e = try? Self.build(setup, sink)
             DispatchQueue.main.async {
-                guard self.preparing == setup else { return }
+                guard self.preparing == setup else { if let e { Self.retire(e) }; return }
                 self.preparing = nil
                 if let e { self.ready = (e, setup) }
             }
@@ -68,12 +86,18 @@ final class Microphone {
 
     func start(into buffer: AudioBuffer16k) throws {
         if let s = Self.testSound {
+            // It changes hands as the real one does.
+            let old = self.buffer; self.buffer = buffer; sink.open(buffer)
+            if let old { return old.finish() }
             let n = Self.testRun + 1; Self.testRun = n
-            return Thread.detachNewThread { for i in stride(from: 0, to: s.count, by: 800) where Self.testRun == n { buffer.append(Array(s[i..<min(i + 800, s.count)])); usleep(50_000) } }
+            return Thread.detachNewThread { [sink] in for i in stride(from: 0, to: s.count, by: 800) where Self.testRun == n { sink.append(Array(s[i..<min(i + 800, s.count)])); usleep(50_000) } }
         }
+        // Already running for another app: the sound changes hands without a gap.
+        if engine != nil, current == wanted, let old = self.buffer { self.buffer = buffer; sink.open(buffer); return old.finish() }
+        if self.buffer != nil { stop() }
         self.buffer = buffer; sink.open(buffer)
         var setup = wanted
-        if let r = ready, r.setup == setup, (try? r.engine.start()) != nil { run(r.engine); return check() }
+        if let r = ready, r.setup == setup, (try? r.engine.start()) != nil { run(r.engine); current = setup; return check() }
         ready = nil
         // Pressed before the set-up was done: speech matters more than the sound cancelling.
         if preparing != nil { setup.cancels = false }
@@ -84,7 +108,7 @@ final class Microphone {
 
     private func open(_ setup: Setup) throws {
         let e = try Self.build(setup, sink)
-        try e.start(); run(e)
+        try e.start(); run(e); current = setup
         if keepsReady, setup.cancels == cancelsPlayback { ready = (e, setup) }
     }
 
@@ -129,7 +153,7 @@ final class Microphone {
               let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false),
               let single = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: format.sampleRate, channels: 1, interleaved: false),
               let converter = AVAudioConverter(from: single, to: mono)
-        else { throw NSError(domain: "Speechfield", code: 1, userInfo: [NSLocalizedDescriptionKey: "No microphone found."]) }
+        else { DispatchQueue.main.async { retire(engine) }; throw NSError(domain: "Speechfield", code: 1, userInfo: [NSLocalizedDescriptionKey: "No microphone found."]) }
         input.installTap(onBus: 0, bufferSize: 2048, format: format) { pcm, _ in
             // Voice processing can deliver several channels; the first one is the cleaned voice.
             guard let pcm = Self.firstChannel(pcm, single) else { return }

@@ -9,6 +9,7 @@ final class FieldTarget {
     private var backgroundBlocked = false
     private var prefersTyping = false
     private(set) var lastMethod = ""
+    var piece: AXUIElement?                   // the outline's queue only
 
     /// Word shows assistive apps its page, but neither the text nor a text field. What is typed there cannot be read back.
     private let isPage: Bool
@@ -64,7 +65,8 @@ final class FieldTarget {
     static func current(pid wanted: pid_t? = nil) -> Finding {
         guard let pid = wanted ?? front,
               pid != getpid() else { return .none }
-        guard let e = focused(in: pid) else { wake(pid); return .none }
+        guard var e = focused(in: pid) else { wake(pid); return .none }
+        if let owner = field(of: e, in: pid) { e = owner }
         if value(e, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole { return .password }
         let role = value(e, kAXRoleAttribute) as? String ?? ""
         var settable = DarwinBoolean(false)
@@ -133,7 +135,34 @@ final class FieldTarget {
     var isFocusedInItsApp: Bool {
         guard let f = Self.focused(in: pid) else { return false }
         if isPage { return !Self.textRoles.contains(Self.value(f, kAXRoleAttribute) as? String ?? "") && Self.page(in: pid).map { CFEqual($0, element) } ?? false }
-        return CFEqual(f, element)
+        return CFEqual(f, element) || Self.suggests(f, for: element)
+    }
+    /// While a search field shows suggestions, browsers report one of them as focused. The cursor is still in the field.
+    private static func suggests(_ f: AXUIElement, for field: AXUIElement) -> Bool {
+        guard textRoles.contains(value(field, kAXRoleAttribute) as? String ?? ""), let list = list(around: f) else { return false }
+        let linked = ["AXLinkedUIElements", "AXOwns"].flatMap { value(field, $0) as? [AXUIElement] ?? [] }
+        return linked.contains { CFEqual($0, list) || CFEqual($0, f) } || value(field, "AXExpanded") as? Bool == true
+    }
+    private static func list(around f: AXUIElement) -> AXUIElement? {
+        guard !textRoles.contains(value(f, kAXRoleAttribute) as? String ?? "") else { return nil }
+        var e = f
+        for _ in 0..<5 {
+            if value(e, kAXRoleAttribute) as? String == kAXListRole { return e }
+            guard let p = value(e, kAXParentAttribute), CFGetTypeID(p) == AXUIElementGetTypeID() else { return nil }
+            e = (p as! AXUIElement)
+        }
+        return nil
+    }
+    /// The search field whose suggestion is reported as focused.
+    private static func field(of suggestion: AXUIElement, in pid: pid_t) -> AXUIElement? {
+        guard list(around: suggestion) != nil, var top = value(suggestion, kAXParentAttribute).map({ $0 as! AXUIElement }) else { return nil }
+        for _ in 0..<60 { if value(top, kAXRoleAttribute) as? String == "AXWebArea" { break }; guard let p = value(top, kAXParentAttribute) else { break }; top = p as! AXUIElement }
+        var level = [top], seen = 0
+        while !level.isEmpty, seen < 3000 {
+            if let e = level.first(where: { suggests(suggestion, for: $0) }) { return e }
+            seen += level.count; level = level.flatMap { value($0, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
+        }
+        return nil
     }
     /// Claude and others report no focus at all, or a button, once the user has left for another app. Our field is still there
     /// and nobody types in that app, so it may have the cursor back. Never while another text field or a menu has it.
@@ -257,6 +286,65 @@ final class FieldTarget {
         }
         backgroundBlocked = true
         return false
+    }
+
+    // MARK: Words that may still change
+
+    enum Correction { case done, later, no }
+    /// Unfinished words are only shown where they can be read back, in the field with the cursor, while the user's hands are still.
+    var takesGuesses: Bool { !isPage && !backgroundBlocked && isFrontmost && Self.handsAreStill && isFocusedInItsApp }
+    private static var handsAreStill: Bool {
+        testFront != nil || CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown) > 0.8 && CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .leftMouseDown) > 0.5
+    }
+    /// Exactly these words stand right before the cursor, and nothing is selected.
+    func ends(with s: String, within seconds: Double = 0.4) -> Bool {
+        let n = s.utf16.count, until = Date().addingTimeInterval(seconds)
+        repeat {
+            if let c = cursor, c.length == 0 || isCompletion(c), c.location >= n {
+                var r = CFRange(location: c.location - n, length: n), v: CFTypeRef?
+                if AXUIElementCopyParameterizedAttributeValue(element, kAXStringForRangeParameterizedAttribute as CFString, AXValueCreate(.cfRange, &r)!, &v) == .success,
+                   let now = v as? String, Self.alike(now) == Self.alike(s) { return true }
+            }
+            usleep(10_000)
+        } while Date() < until
+        return false
+    }
+    /// Address bars propose the rest of what is typed, and select it. It goes away with the next key.
+    private func isCompletion(_ c: CFRange) -> Bool {
+        c.length > 0 && c.location > 0 && Self.value(element, kAXRoleAttribute) as? String != kAXTextAreaRole && c.location + c.length == text?.utf16.count
+    }
+    /// Many fields turn straight quotes into curly ones, or spaces into fixed ones.
+    static func alike(_ s: String) -> String {
+        String(s.map { "’‘".contains($0) ? "'" : "“”„«»".contains($0) ? "\"" : $0 == "\u{a0}" ? " " : $0 })
+    }
+    /// The last few characters before the cursor, nil where that cannot be read.
+    var beforeCursor: String? {
+        guard let c = cursor, c.length == 0 else { return nil }
+        let n = min(3, c.location)
+        guard n > 0 else { return "" }
+        var r = CFRange(location: c.location - n, length: n), v: CFTypeRef?
+        return AXUIElementCopyParameterizedAttributeValue(element, kAXStringForRangeParameterizedAttribute as CFString, AXValueCreate(.cfRange, &r)!, &v) == .success ? v as? String : nil
+    }
+    /// Takes back the end of `old`, which stands before the cursor, and writes the end of `new`. `no`: someone else changed the text, so it is left alone.
+    func correct(_ old: String, to new: String) -> Correction {
+        let same = old.commonPrefix(with: new, options: .literal), back = old.count - same.count, add = String(new.dropFirst(same.count))
+        if back == 0, add.isEmpty { return .done }
+        let front = isFrontmost
+        // While suggestions are being replaced, a browser reports no focus at all for a moment.
+        for _ in 0..<10 where front && !isFocusedInItsApp { usleep(30_000) }
+        guard isFocusedInItsApp else { return front ? .no : .later }
+        guard ends(with: old) else { return front ? .no : .later }
+        // With a proposal behind the cursor, the first backspace only removes that.
+        let extra = back > 0 && (cursor?.length ?? 0) > 0 ? 1 : 0
+        func go() { for _ in 0..<(back + extra) { press(51) }; type(add) }
+        if front { go(); lastMethod = "corrected"; return .done }
+        guard let before = text else { return .no }
+        guard BackgroundFocus.with(element, pid: pid, { if isFocusedInItsApp { go() } }), changed(from: before, by: add) else { return .later }
+        lastMethod = "corrected in background"; return .done
+    }
+    private func press(_ key: CGKeyCode) {
+        let source = CGEventSource(stateID: .privateState)
+        for down in [true, false] { if let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down) { e.flags = []; e.postToPid(pid) } }
     }
 
     /// Return, typed after everything written before it.
