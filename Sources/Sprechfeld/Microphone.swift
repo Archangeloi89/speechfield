@@ -23,16 +23,50 @@ final class Microphone {
     private var ready: (engine: AVAudioEngine, setup: Setup)? { // set up, microphone off
         didSet { if let o = oldValue?.engine, o !== engine, o !== ready?.engine { Self.retire(o) } }
     }
-    /// macOS may still be telling an engine about a change of the sound devices. Letting go of it in that moment crashes
-    /// inside AVFAudio, so old engines are kept, switched off, until the devices have been calm for ten seconds.
-    private static var retired: [AVAudioEngine] = [], letGo: DispatchWorkItem?
-    private static func retire(_ e: AVAudioEngine? = nil) {
-        if let e { retired.append(e) }
-        letGo?.cancel()
-        guard !retired.isEmpty else { return }
-        let w = DispatchWorkItem { retired = [] }
-        letGo = w; DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: w)
+    /// While the sound devices change, macOS adjusts every engine by itself. Letting go of one in that moment crashes inside
+    /// AVFAudio, and setting up a second sound cancelling beside it makes both wait for each other forever. So old engines are
+    /// kept, switched off, until the devices have been calm for three seconds. Then they go first, and only after that a new
+    /// one is set up. All of it away from the main thread: whatever macOS does there, the app stays usable.
+    private static let works = DispatchQueue(label: "sprechfeld.microphone", qos: .userInitiated)
+    private final class Old: @unchecked Sendable { var engines: [AVAudioEngine] = [] }
+    private static var retired = Old(), changed = Date.distantPast, clearing = 0
+    private static weak var shared: Microphone?
+    init() { Self.shared = self }
+    private static func retire(_ e: AVAudioEngine) {
+        retired.engines.append(e); changed = Date()
+        DispatchQueue.main.async { shared?.settle() }
     }
+    /// Nobody else may be adjusting or going away while the sound cancelling is set up.
+    private static var isCalm: Bool { retired.engines.isEmpty && clearing == 0 && Date().timeIntervalSince(changed) >= 3 }
+    private var settling: DispatchWorkItem?
+    private func settle() {
+        settling?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.settled() }
+        settling = w; DispatchQueue.main.asyncAfter(deadline: .now() + max(0, 3 - Date().timeIntervalSince(Self.changed)), execute: w)
+    }
+    private func settled() {
+        guard Date().timeIntervalSince(Self.changed) >= 2.99 else { return settle() }
+        settling = nil
+        // A dictation is running: a new engine is set up once it has ended.
+        if engine != nil { preparing = nil }
+        let old = Self.retired; Self.retired = Old()
+        let setup = building ? nil : preparing
+        guard setup != nil || !old.engines.isEmpty else { return }
+        Self.clearing += 1; building = building || setup != nil
+        Self.works.async { [sink] in
+            old.engines = []
+            let e = setup.flatMap { try? Self.build($0, sink) }
+            DispatchQueue.main.async {
+                Self.clearing -= 1
+                guard let setup else { return }
+                self.building = false
+                if self.preparing == setup { self.preparing = nil; if let e { self.ready = (e, setup) }; return }
+                // Something else is wanted by now.
+                if let e { Self.retire(e) } else if self.preparing != nil { self.settle() }
+            }
+        }
+    }
+    private var building = false
     private var preparing: Setup?
     private var keepsReady = false
     private var observer: NSObjectProtocol?
@@ -55,14 +89,14 @@ final class Microphone {
     }
 
     /// What the running engine was set up for.
-    private var current: Setup?
+    private var current: Setup?, format: AVAudioFormat?
 
     /// Keeps an engine set up from now on, also after the sound devices change or the Mac wakes up.
     func keepReady() {
         guard Self.testSound == nil else { return }
         if !keepsReady {
             keepsReady = true
-            InputDevice.onStandardChange { [weak self] in Self.retire(); self?.prepare() }
+            InputDevice.onStandardChange { [weak self] in Self.changed = Date(); self?.prepare(); self?.settle() }
             NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.ready = nil; self?.prepare() }
             }
@@ -73,15 +107,7 @@ final class Microphone {
     private func prepare() {
         let setup = wanted
         guard keepsReady, engine == nil, preparing != setup, ready?.setup != setup else { return }
-        ready = nil; preparing = setup
-        DispatchQueue.global(qos: .userInitiated).async { [sink] in
-            let e = try? Self.build(setup, sink)
-            DispatchQueue.main.async {
-                guard self.preparing == setup else { if let e { Self.retire(e) }; return }
-                self.preparing = nil
-                if let e { self.ready = (e, setup) }
-            }
-        }
+        ready = nil; preparing = setup; settle()
     }
 
     func start(into buffer: AudioBuffer16k) throws {
@@ -100,7 +126,7 @@ final class Microphone {
         if let r = ready, r.setup == setup, (try? r.engine.start()) != nil { run(r.engine); current = setup; return check() }
         ready = nil
         // Pressed before the set-up was done: speech matters more than the sound cancelling.
-        if preparing != nil { setup.cancels = false }
+        if preparing != nil || !Self.isCalm { setup.cancels = false }
         // A Mac on which the sound cancelling does not start still has to hear every word.
         do { try open(setup) } catch where setup.cancels { setup.cancels = false; try open(setup) }
         check()
@@ -113,17 +139,20 @@ final class Microphone {
     }
 
     private func run(_ e: AVAudioEngine) {
-        engine = e
+        engine = e; format = e.inputNode.outputFormat(forBus: 0)
         // A headset was plugged in or removed: carry on with the new default microphone.
         observer = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: e, queue: .main) { [weak self] _ in self?.reopen() }
     }
 
-    private func reopen(cancels: Bool? = nil) {
-        guard engine != nil else { return }
-        close(); ready = nil
-        var setup = wanted
-        if let cancels { setup.cancels = cancels }
+    private func reopen(restarts: Bool = true) {
+        guard let e = engine else { return }
+        // The same devices as before: the engine only has to go on.
+        if restarts, current == wanted || current?.cancels == false && current?.input == wanted.input, format == e.inputNode.outputFormat(forBus: 0),
+           e.isRunning || (try? e.start()) != nil { sink.open(buffer); return check() }
+        close(); ready = nil; Self.changed = Date(); settle()
+        // Without sound cancelling for the rest of this dictation, because the old one is still adjusting.
+        var setup = wanted; setup.cancels = false
         try? open(setup)
     }
 
@@ -132,7 +161,7 @@ final class Microphone {
         let e = engine
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self, let e, self.engine === e, !self.sink.hasSound else { return }
-            self.reopen(cancels: false)
+            self.reopen(restarts: false)
         }
     }
 

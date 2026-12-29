@@ -2,7 +2,7 @@
 
 Your Mac app can let Speechfield do the listening. You ask, the user speaks, and you receive the words while they are being said, with punctuation, in 14 languages. No speech model to ship, no microphone permission to ask for, no cloud. The words come with the user's own vocabulary, allowed voices and noise reduction.
 
-It is there for every app, since build 16. Without such an app, nothing about Speechfield changes.
+It is there for every app, since build 17. Without such an app, nothing about Speechfield changes.
 
 **What the user sees.** The first time, Speechfield asks whether your app may listen. The answer can be changed in the gear menu at any time. While you listen, the pill shows "Listening for" and your app's name, and its button ends it. The user's own dictation always comes first. Your app receives words, never sound, and nothing of it goes into Speechfield's history.
 
@@ -19,7 +19,7 @@ final class Listener: @unchecked Sendable {
     var onState: (String, String?) -> Void = { _, _ in }
     private var fd: Int32 = -1
 
-    /// False when Speechfield is not running, or older than build 16.
+    /// False when Speechfield is not running, or older than build 17.
     func connect() -> Bool {
         let path = NSHomeDirectory() + "/Library/Application Support/Speechfield/listen.socket"
         fd = socket(AF_UNIX, SOCK_STREAM, 0)
