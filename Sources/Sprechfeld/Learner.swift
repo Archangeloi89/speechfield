@@ -219,23 +219,24 @@ import ApplicationServices
 
 /// The words visible in the window the user dictates into. Kept in memory for one dictation only.
 enum ScreenText {
-    /// `fields` false: leaves out what stands in text fields.
-    static func read(pid: pid_t, seconds: Double = 0.6, fields: Bool = true) -> String {
+    /// `fields` false: leaves out what stands in text fields. `fromEnd`: begins at the bottom of the page, where the newest
+    /// message stands. A long conversation holds more than can be read in time.
+    static func read(pid: pid_t, seconds: Double = 0.6, fields: Bool = true, fromEnd: Bool = false) -> String {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.3)
         guard let w = FieldTarget.value(app, kAXFocusedWindowAttribute), CFGetTypeID(w) == AXUIElementGetTypeID() else { return "" }
         let end = Date().addingTimeInterval(seconds)
         let names = [kAXSubroleAttribute, kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXVisibleChildrenAttribute, kAXChildrenAttribute, kAXRoleAttribute] as CFArray
-        var queue: [AXUIElement] = [w as! AXUIElement], next = 0, out = ""
-        while next < queue.count, next < 4000, out.count < 60_000, Date() < end {
-            let e = queue[next]; next += 1
+        var queue: [AXUIElement] = [w as! AXUIElement], next = 0, pieces: [String] = [], length = 0
+        while fromEnd ? !queue.isEmpty : next < queue.count, next < 4000, length < 60_000, Date() < end {
+            let e = fromEnd ? queue.removeLast() : queue[next]; next += 1
             var r: CFArray?
             guard AXUIElementCopyMultipleAttributeValues(e, names, [], &r) == .success, let v = r as? [AnyObject], v.count == 7 else { continue }
             if !fields, FieldTarget.textRoles.contains(v[6] as? String ?? "") { continue }
             if v[0] as? String == kAXSecureTextFieldSubrole { continue }
-            for i in 1...3 { if let s = v[i] as? String, !s.isEmpty { out += s.suffix(8000) + "\n" } }
+            for i in 1...3 { if let s = v[i] as? String, !s.isEmpty { pieces.append(s.suffix(8000) + "\n"); length += min(s.count, 8000) + 1 } }
             if let c = (v[4] as? [AXUIElement]).flatMap({ $0.isEmpty ? nil : $0 }) ?? (v[5] as? [AXUIElement]) { queue += c }
         }
-        return out
+        return (fromEnd ? pieces.reversed() : pieces).joined()
     }
 }

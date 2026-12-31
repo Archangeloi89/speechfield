@@ -226,7 +226,8 @@ final class DictationSession: @unchecked Sendable {
         reading = true
         let text = lastSeen, since = awaySince
         DispatchQueue.global(qos: .userInitiated).async {
-            let found = Self.isMessage(text, on: ScreenText.read(pid: old.pid, seconds: 1.5, fields: false))
+            // First from the bottom, where a new message appears, then from the top as some apps order their page differently.
+            let found = [true, false].contains { Self.isMessage(text, on: ScreenText.read(pid: old.pid, seconds: 1.5, fields: false, fromEnd: $0)) }
             self.writer.async {
                 self.reading = false; self.nextRead = Date().addingTimeInterval(gone < 5 ? 0.7 : 3)
                 guard self.awaySince == since, since != nil else { return }

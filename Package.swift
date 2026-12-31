@@ -12,9 +12,10 @@ let package = Package(
         // Swift wrapper from transcribe.cpp 0.6.0; Vendor/lib is built by scripts/build-runtime.sh.
         .target(name: "TranscribeCpp", dependencies: ["CTranscribe"], path: "Vendor/TranscribeCpp",
                 linkerSettings: [.unsafeFlags(["-L", vendor + "/lib"])]),
+        .target(name: "Caught"),
         .executableTarget(
             name: "Sprechfeld",
-            dependencies: ["TranscribeCpp", .product(name: "FluidAudio", package: "FluidAudio")],
+            dependencies: ["Caught", "TranscribeCpp", .product(name: "FluidAudio", package: "FluidAudio")],
             swiftSettings: quick ? [.unsafeFlags(["-Onone", "-no-whole-module-optimization"])] : [],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks",
                                            "-Xlinker", "-rpath", "-Xlinker", vendor + "/lib"])])

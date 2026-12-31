@@ -250,8 +250,8 @@ import SwiftUI
                 else if s?.ending == .kept {
                     self.overlay.notice("Stopped. Your words are in the history.", seconds: 8, button: "Copy") { [weak self] in self?.copyLast(); self?.overlay.close() }
                 } else if s?.ending == .page {
-                    // Nobody pressed stop or Return, so it must not pass unnoticed.
-                    self.overlay.notice("Message sent, dictation ended", seconds: 5); NSSound(named: "Tink")?.play()
+                    // Nobody pressed stop or Return. Seen, not heard: a sound would feel like something went wrong.
+                    self.overlay.notice("Message sent, dictation ended", seconds: 5)
                 } else { self.overlay.close() }
                 self.resumeGuest()
             }
