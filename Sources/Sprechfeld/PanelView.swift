@@ -53,23 +53,23 @@ struct PanelView: View {
 
             VStack(spacing: 10) {
                 row("Microphone") {
-                    Picker("Microphone", selection: $c.microphoneUID) {
+                    Still(key: [c.microphoneUID, c.microphones.map { $0.uid + $0.name }.joined()]) { Picker("Microphone", selection: $c.microphoneUID) {
                         Text("System default").tag("")
                         Divider()
                         ForEach(c.microphones, id: \.uid) { Text($0.name).tag($0.uid) }
                         if !c.microphoneUID.isEmpty, !c.microphones.contains(where: { $0.uid == c.microphoneUID }) {
                             Text("Chosen microphone (not connected)").tag(c.microphoneUID)
                         }
-                    }
+                    } }.equatable()
                 }
                 row("I speak") {
-                    Menu(Languages.summary(c.languages)) {
+                    Still(key: Languages.sorted(c.languages)) { Menu(Languages.summary(c.languages)) {
                         Toggle("Any language", isOn: Binding(get: { c.languages.isEmpty }, set: { if $0 { c.languages = [] } }))
                         Divider()
                         ForEach(Languages.sorted(Set(Languages.all)), id: \.self) { l in
                             Toggle(Languages.name(l), isOn: Binding(get: { c.languages.contains(l) }, set: { if $0 { c.languages.insert(l) } else { c.languages.remove(l) } }))
                         }
-                    }
+                    } }.equatable()
                 }.help("Choose your languages, and unclear sounds no longer turn into Japanese or another script you don’t use. Speechfield still detects which of them you speak. With just one, short sentences are recognized more reliably.")
                 row("Reduce noise and echo") {
                     Toggle("Reduce noise and echo", isOn: $c.cancelsPlayback).toggleStyle(.switch).controlSize(.mini).tint(tint)
@@ -114,7 +114,7 @@ struct PanelView: View {
                 }
                 Spacer()
                 Button { close(); thanks.support() } label: { Image(systemName: "heart") }.help("Support my work").accessibilityLabel("Support my work")
-                Menu {
+                Still(key: gearState) { Menu {
                     Section("Shortcuts") {
                         Menu(c.shortcut.name) {
                             Button("Change…") { close(); after { c.recordShortcut(main: true) } }
@@ -141,13 +141,20 @@ struct PanelView: View {
                     Divider()
                     Button("Quit Speechfield") { NSApp.terminate(nil) }
                 } label: { Image(systemName: "gearshape") }
-                    .menuIndicator(.hidden).fixedSize().accessibilityLabel("More")
+                    .menuIndicator(.hidden).fixedSize().accessibilityLabel("More") }.equatable()
             }.buttonStyle(.borderless).menuStyle(.borderlessButton)
             if thanks.isShown { ThanksCard(close: close) }
         }
         .padding(16).frame(width: 320)
     }
 
+    /// Everything the gear menu shows.
+    private var gearState: [String] {
+        let on: [Bool] = [models.percent["full"] != nil, models.hasFull, c.canRemoveFull, c.glows, c.openAtLogin, updater.automatic, updater.isWorking, updater.waiting]
+        let apps: [String] = access.apps.map { "\($0.id) \($0.name) \($0.allowed)" }
+        let build: String = updater.available.map { String($0.build) } ?? ""
+        return [c.shortcut.name, build, on.map { $0 ? "1" : "0" }.joined()] + c.extras.map(\.name) + apps
+    }
     private var gpuDetail: String {
         if let p = models.percent["full"] { return "Downloading \(p)%" }
         return models.hasFull ? "Best accuracy" : "\(Models.fullSize) download"
@@ -198,3 +205,14 @@ struct PanelView: View {
         }
     }
 }
+
+/// A menu that is open flickers when it is drawn again. This one is only drawn again when what it shows has changed,
+/// not with every step of a download.
+struct Still<Content: View>: View, Equatable {
+    let key: [String], content: () -> Content
+    nonisolated static func == (a: Still, b: Still) -> Bool { a.key == b.key }
+    init(key: [String], @ViewBuilder content: @escaping () -> Content) { self.key = key; self.content = content }
+    var body: some View { let _ = StillCount.drawn += 1; content() }
+}
+/// For the test mode --redraws.
+enum StillCount { nonisolated(unsafe) static var drawn = 0 }

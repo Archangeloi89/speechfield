@@ -151,18 +151,18 @@ import SwiftUI
     /// The shortcut. Pressed again in another text field, the dictation moves there; anywhere else it ends.
     /// Once it has been stopped, the shortcut always begins a new one.
     /// While another app listens, a tap dictates all the same and the app waits; keeping the shortcut down ends its listening. `key`: the key on the keyboard that was pressed, which may stay down.
-    func press(key: UInt32? = nil) {
+    func press(key: UInt32? = nil, since: Date = Date()) {
         notHeld()
-        if guest?.isListening == true || guest?.paused == true { return pressBesideGuest(key) }
+        if guest?.isListening == true || guest?.paused == true { return pressBesideGuest(key, since) }
         if let session, dictating, case .field(let f) = FieldTarget.current(), session.move(to: f) { return }
         guard let key, AppAccess.shared.isAwaited else { return toggle() }
-        let since = Date(), last = session
+        let last = session
         toggle(remembering: true)
         if let s = session, s !== last, dictating { hold(key, since, s) }
     }
 
-    private func pressBesideGuest(_ key: UInt32?) {
-        if let key { waitForHold(key) }
+    private func pressBesideGuest(_ key: UInt32?, _ since: Date) {
+        if let key { waitForHold(key, since) }
         if let session, dictating, case .field(let f) = FieldTarget.current(), session.move(to: f) { return }
         let last = session
         toggle()
@@ -174,9 +174,9 @@ import SwiftUI
     /// Whether the key stays down is not decided yet.
     private(set) var holdIsOpen = false
     private var holds = 0
-    private func waitForHold(_ key: UInt32) {
+    private func waitForHold(_ key: UInt32, _ since: Date) {
         holdIsOpen = true; holds += 1; fresh = nil
-        let n = holds, since = Date()
+        let n = holds
         Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [weak self] t in MainActor.assumeIsolated {
             guard let self, self.holds == n else { return t.invalidate() }
             let down = HotKeys.isDown(key)
@@ -364,15 +364,14 @@ import SwiftUI
         let all = [shortcut] + extras
         refused = HotKeys.shared.register(all.filter { $0.press == nil })
         RemoteKeys.shared.onPress = { [weak self] in self?.press() }
+        RemoteKeys.shared.onFn = { [weak self] in self?.press(key: $0, since: $1) }
+        RemoteKeys.shared.fnHolds = { [weak self] in AppAccess.shared.isAwaited || self?.guest != nil }
         RemoteKeys.shared.listen(for: all.compactMap(\.press))
     }
 
     /// Adds a shortcut, or replaces the main one.
     func recordShortcut(main: Bool = false) {
-        let a = NSAlert()
-        a.messageText = main ? "Press the new main shortcut" : "Press the new shortcut"
-        a.informativeText = "Press a mouse button, a media key, a function key, or a key together with ⌃ or ⌥."
-        a.addButton(withTitle: "Cancel")
+        let a = Self.recorder(main: main)
         _ = HotKeys.shared.register([]); RemoteKeys.shared.listen(for: [])
         var done = false, new: Shortcut?
         RemoteKeys.shared.record { p in
@@ -384,7 +383,7 @@ import SwiftUI
         let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
             guard let s = Shortcut(event: e), !s.isReserved else {
                 if e.keyCode == 53 { return e }
-                a.informativeText = "That key is needed for typing or in other apps. Try a mouse button, a media key, a function key, or a key with ⌃ or ⌥."
+                Self.refuse(a, e)
                 NSSound.beep(); return nil
             }
             done = true
@@ -400,14 +399,41 @@ import SwiftUI
         if main { return setMain(new) }
         if new != shortcut, !extras.contains(new) { extras.append(new); saveShortcuts() }
         registerShortcuts()
-        overlay.notice("Shortcut added: \(new.name)")
+        confirm("Shortcut added: \(new.name)", new)
+    }
+    private static let aboutFn = "Usually only Apple keyboards tell the Mac when fn is pressed. On other keyboards, choose a different key."
+    /// Nobody picks a mere typing key, so whoever presses one has most likely held fn on a keyboard that keeps it to itself.
+    static func refuse(_ a: NSAlert, _ e: NSEvent) {
+        if e.modifierFlags.isDisjoint(with: [.control, .option, .command]) {
+            a.informativeText = "Did you hold fn? " + aboutFn
+        } else {
+            a.informativeText = "Other apps need that shortcut. Try another key, or the same one together with ⌃ or ⌥."
+        }
+        a.layout()
+    }
+    /// The window that waits for the new shortcut, with a small info symbol about the fn key.
+    static func recorder(main: Bool) -> NSAlert {
+        let a = NSAlert()
+        a.messageText = main ? "Press the new main shortcut" : "Press the new shortcut"
+        a.informativeText = "Press a mouse button, a media key, a function key, or a key together with ⌃, ⌥ or fn. fn alone works, too."
+        a.addButton(withTitle: "Cancel")
+        let info = NSHostingView(rootView: Label("About the fn key", systemImage: "info.circle").font(.caption).foregroundStyle(.secondary))
+        info.toolTip = aboutFn
+        info.setFrameSize(info.fittingSize)
+        a.accessoryView = info
+        return a
     }
     func setMain(_ new: Shortcut) {
         let old = shortcut
         shortcut = new; registerShortcuts()
-        if refused.contains(new) { shortcut = old; registerShortcuts(); return overlay.notice("\(new.name) is used by another app") }
+        if refused.contains(new) { shortcut = old; registerShortcuts(); return confirm("\(new.name) is used by another app", new) }
         extras.removeAll { $0 == new }; saveShortcuts(); registerShortcuts()
-        overlay.notice("Main shortcut: \(new.name)")
+        confirm("Main shortcut: \(new.name)", new)
+    }
+    /// Says what else the shortcut does on this Mac, and opens the place to change it.
+    private func confirm(_ text: String, _ new: Shortcut) {
+        guard let c = Clash.find(new) else { return overlay.notice(text) }
+        overlay.notice(c.text, seconds: 20, button: "Open") { [weak self] in self?.overlay.close(); NSWorkspace.shared.open(c.settings) }
     }
     func remove(_ s: Shortcut) { extras.removeAll { $0 == s }; saveShortcuts(); registerShortcuts() }
     private func saveShortcuts() {

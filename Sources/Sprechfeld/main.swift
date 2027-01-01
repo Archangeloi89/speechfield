@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import AVFoundation
 import FluidAudio
 
@@ -304,6 +305,73 @@ if CommandLine.arguments.contains("--keys") {
     print("⌘C refused:", Shortcut(keyCode: 8, modifiers: 256, name: "⌘ C").isReserved)
     let u = Shortcut(.init(media: false, code: 8, modifiers: 256, device: "Ulanzi Dial")), p = Shortcut(.init(media: true, code: 16, modifiers: 0, device: "Ulanzi Dial"))
     print(u.name, u.isReserved, "|", p.name, p.isReserved, "|", try JSONDecoder().decode(Shortcut.self, from: JSONEncoder().encode(p)) == p); exit(0)
+}
+// Test mode: fn alone counts, fn with another key does not. Nothing is posted, the events go straight to our own handler.
+if CommandLine.arguments.contains("--fn") {
+    var count = 0, got: RemoteKeys.Press?
+    let k = RemoteKeys.shared, fn: CGEventFlags = .maskSecondaryFn
+    func wait(_ t: Double) { RunLoop.main.run(until: Date().addingTimeInterval(t)) }
+    func send(_ type: CGEventType, _ code: CGKeyCode, _ f: CGEventFlags = []) { let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: type != .keyUp)!; e.type = type; e.flags = f; _ = k.handle(type, e) }
+    func say(_ what: String, _ want: Int) { wait(0.05); print(count == want ? "ok   " : "WRONG", what, count); count = 0 }
+    var key: UInt32 = 0; k.onFn = { key = $0; _ = $1; count += 1 }; k.listen(for: [Shortcut(keyCode: 63, modifiers: 0, name: "fn").press!])
+    func down() { send(.flagsChanged, 63, fn) }; func up() { send(.flagsChanged, 63) }
+    down(); wait(0.1); say("nothing while it is down", 0); up(); say("tap", 1)
+    down(); wait(0.05); up(); down(); wait(0.05); up(); say("two taps", 2)
+    down(); send(.keyDown, 123, fn); up(); say("fn ←", 0)
+    down(); wait(0.7); send(.keyDown, 51, fn); up(); say("fn delete after a while", 0)
+    down(); send(.flagsChanged, 56, [fn, .maskShift]); send(.flagsChanged, 56, fn); up(); say("fn ⇧", 0)
+    send(.flagsChanged, 59, .maskControl); send(.flagsChanged, 63, [fn, .maskControl]); send(.flagsChanged, 63, .maskControl); send(.flagsChanged, 59); say("⌃ fn", 0)
+    down(); send(.keyDown, 179); up(); say("🌐 reporting itself", 1)
+    send(.keyDown, 123, [fn, .maskNumericPad]); say("an arrow key alone", 0)
+    down(); wait(0.7); say("held, nobody waits", 0); wait(0.5); up(); say("let go after a long time", 0)
+    k.fnHolds = { true }; down(); wait(0.3); say("held, an app waits: not yet", 0); wait(0.3); say("held, an app waits", 1); up(); say("letting go adds nothing", 0)
+    k.listen(for: []); k.record { got = $0 }; down(); up(); wait(0.1); k.record(nil)
+    let s = got.map { Shortcut($0) }; print("recorded:", s?.name ?? "nothing", "| reserved:", s?.isReserved ?? true, "| saved and read:", try JSONDecoder().decode(Shortcut.self, from: JSONEncoder().encode(s!)).press == s!.press, "| clash:", Clash.find(s!)?.text ?? "none")
+    down(); up(); say("nothing recorded, nothing wanted", 0)
+    for code in [CGKeyCode(49), 2, 41, 36] {
+        k.record { got = $0 }; down(); send(.keyDown, code, fn); up(); wait(0.1); k.record(nil)
+        let s = Shortcut(got!); print("recorded:", s.name, "| reserved:", s.isReserved, "| clash:", Clash.find(s)?.text ?? "none")
+        k.listen(for: [s.press!]); down(); send(.keyDown, code, fn); up(); wait(0.05); say("\(s.name), key \(key)", 1)
+        send(.keyDown, code); say("the key without fn", 0); down(); up(); say("fn without the key", 0); k.listen(for: [])
+    }
+    got = nil; k.record { got = $0 }; send(.keyDown, 123, [fn, .maskNumericPad]); send(.keyDown, 49); wait(0.1); k.record(nil); print("arrow and plain space are not recorded:", got == nil)
+    for n in [0, 1, 2, 3] { print("fn set to \(n):", Clash.find(Shortcut(keyCode: 63, modifiers: 0, name: "fn"), fn: n)?.text ?? "no message") }
+    // The pill shows two lines of 260 points.
+    for n in [1, 2, 3, 9] { show(Clash.find(Shortcut(keyCode: 63, modifiers: 0, name: "fn"), fn: n)!.text) }
+    func show(_ t: String) { let h = NSAttributedString(string: t, attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).boundingRect(with: NSSize(width: 260, height: 900), options: .usesLineFragmentOrigin).height; print(h < 32 ? "fits    " : "TOO LONG", t) }
+    for (key, m, name) in [(49, 4096, "⌃ Space"), (49, 6144, "⌃⌥ Space"), (124, 4096, "⌃ →"), (125, 4096, "⌃ ↓"), (49, 4352, "⌃⌘ Space"), (50, 2304, "⌥⌘ <"), (45, Shortcut.fnBit, "fn N"), (14, Shortcut.fnBit, "fn E"), (2, Shortcut.fnBit, "fn D")] {
+        show(Clash.find(Shortcut(keyCode: UInt32(key), modifiers: UInt32(m), name: name))?.text ?? "\(name): no message")
+    }
+    func c(_ key: Int, _ m: Int, _ name: String, _ changed: [String: Any] = [:]) { print(name, "→", (changed.isEmpty ? Clash.find(Shortcut(keyCode: UInt32(key), modifiers: UInt32(m), name: name)) : Clash.find(Shortcut(keyCode: UInt32(key), modifiers: UInt32(m), name: name), changed: changed))?.text ?? "no message") }
+    c(49, 2048, "⌥ Space"); c(49, 4096, "⌃ Space"); c(49, 256, "⌘ Space"); c(103, 0, "F11"); c(126, 4096, "⌃ ↑"); c(96, 0, "F5"); c(8, Shortcut.fnBit, "fn C"); c(50, 2304, "⌥⌘ <"); c(1, 4096, "⌃ S")
+    c(49, 4096, "⌃ Space, moved to Spotlight", ["60": ["enabled": 1, "value": ["parameters": [32, 49, 786432]]], "64": ["enabled": 1, "value": ["parameters": [32, 49, 262144]]]]); exit(0)
+}
+// Test mode: the recorder's window at first and after a refused key, as pictures. It never appears.  Speechfield --refused <folder>
+if let i = CommandLine.arguments.firstIndex(of: "--refused") {
+    NSApplication.shared.setActivationPolicy(.prohibited)
+    for (name, code, flags) in [("first", nil, CGEventFlags()), ("space", CGKeyCode(49), []), ("command-c", 8, .maskCommand)] as [(String, CGKeyCode?, CGEventFlags)] {
+        let a = Controller.recorder(main: false); a.layout()
+        if let code { let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)!; e.flags = flags; Controller.refuse(a, NSEvent(cgEvent: e)!) }
+        let v = a.window.contentView!, b = v.bitmapImageRepForCachingDisplay(in: v.bounds)!; v.cacheDisplay(in: v.bounds, to: b)
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: b); NSGraphicsContext.current!.compositingOperation = .destinationOver
+        (a.window.effectiveAppearance.name == .aqua ? NSColor.white : .darkGray).set(); v.bounds.fill(using: .destinationOver)
+        try b.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]).appendingPathComponent("\(name).png"))
+        print(name, v.bounds.size, a.accessoryView?.toolTip ?? "no hint")
+    }
+    exit(0)
+}
+// Test mode: how often the panel's menus are drawn again during a download. The window stays invisible.
+if CommandLine.arguments.contains("--redraws") {
+    NSApplication.shared.setActivationPolicy(.prohibited)
+    let c = Controller(), w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 500), styleMask: .borderless, backing: .buffered, defer: false)
+    w.alphaValue = 0; w.ignoresMouseEvents = true; w.contentView = NSHostingView(rootView: PanelView(c: c) {}); w.orderBack(nil)
+    func wait(_ t: Double) { RunLoop.main.run(until: Date().addingTimeInterval(t)) }
+    wait(1); print("drawn at first:", StillCount.drawn); StillCount.drawn = 0
+    for p in 1...20 { for _ in 0..<3 { Models.shared.progress(Models.part("nano"), p); wait(0.05) } }
+    print("drawn again during 20 steps of the speech model:", StillCount.drawn); StillCount.drawn = 0
+    for p in 1...20 { for _ in 0..<3 { Models.shared.progress(Models.part("full"), p); wait(0.05) } }
+    print("drawn again during 20 steps of the GPU model:", StillCount.drawn); StillCount.drawn = 0
+    c.glows.toggle(); wait(0.2); c.glows.toggle(); wait(0.2); print("drawn again after two changed settings:", StillCount.drawn); exit(0)
 }
 // Test mode: posts a media key with and without us listening for it.  Speechfield --swallow <media key code>
 if let i = CommandLine.arguments.firstIndex(of: "--swallow"), let code = Int(CommandLine.arguments[i + 1]) {

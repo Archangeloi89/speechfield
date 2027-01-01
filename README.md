@@ -114,7 +114,7 @@ Click the small icon, and one panel opens. That’s the whole app.
 - **Learns your words.** Correct a name in the text, and it’s spelled that way from then on. Or let your own AI write the whole list.
 - **Turns recordings into text.** One file or a whole folder, with speakers and times.
 - **Cleans up.** “Um” and repeated words are left out, unless you want them.
-- **Answers to any key.** A key combination, a mouse button or a button on a remote. Add as many as you like.
+- **Answers to any key.** A key combination, the fn key, a mouse button or a button on a remote. Add as many as you like.
 - **Listens for other apps.** An assistant or a notes app can receive your words through Speechfield, if you allow it.
 - **Keeps a history.** Every dictation can be searched and copied, on your Mac only.
 

@@ -52,7 +52,7 @@ import Foundation
         var pause = 5.0
         while !part.isInstalled {
             // The GPU button shows its own progress.
-            do { try await Self.fetch(part) { p in self.percent[name] = p; self.states[name] = name == "full" ? nil : Self.text(part, p) } }
+            do { try await Self.fetch(part) { p in self.progress(part, p) } }
             catch {
                 if Task.isCancelled { break }
                 states[name] = (error as? Failure)?.errorDescription ?? "Waiting for the internet to download the speech model"
@@ -61,6 +61,12 @@ import Foundation
             }
         }
         states[name] = nil; percent[name] = nil
+    }
+
+    /// The panel redraws with every change, so the same number is not announced twice.
+    func progress(_ part: Part, _ p: Int) {
+        guard percent[part.name] != p else { return }
+        percent[part.name] = p; if part.name != "full" { states[part.name] = Self.text(part, p) }
     }
 
     /// Downloads the GPU model if it is missing. Everyone who asks waits for the same download. False: it was cancelled.
