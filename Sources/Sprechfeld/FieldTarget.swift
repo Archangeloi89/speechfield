@@ -330,11 +330,77 @@ final class FieldTarget {
     func goBehind(_ words: String, alone: Bool) -> Bool {
         guard !isPage, let c = cursor, c.length == 0, let all = text else { return false }
         let now = Self.alike(all) as NSString, mine = Self.alike(words).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !mine.isEmpty, !alone || (now as String).trimmingCharacters(in: .whitespacesAndNewlines) == mine else { return false }
+        guard !mine.isEmpty, !alone || (now as String).trimmingCharacters(in: .whitespacesAndNewlines) == mine, !ends(with: mine, within: 0) else { return false }
         let r = now.range(of: mine, options: .backwards)
-        guard r.location != NSNotFound, c.location >= r.location, c.location < r.location + r.length else { return false }
-        return setCursor(CFRange(location: r.location + r.length, length: 0))
+        guard r.location != NSNotFound else { return false }
+        let start = r.location - (countsBreaks(now, at: c) ? 0 : Self.breaks(now, before: r.location)), end = start + r.length
+        guard c.location >= start, c.location < end else { return false }
+        if setCursor(CFRange(location: end, length: 0)), ends(with: mine, within: 0.2) { return true }
+        _ = setCursor(c); return false
     }
+    /// Chrome shows a line break between two paragraphs, but does not count it when it says where the cursor is.
+    private static func breaks(_ s: NSString, before end: Int) -> Int { s.substring(to: min(end, s.length)).utf16.count { $0 == 10 } }
+    private func countsBreaks(_ all: NSString, at c: CFRange) -> Bool {
+        let n = min(12, c.location)
+        var r = CFRange(location: c.location - n, length: n), v: CFTypeRef?
+        guard n > 0, c.location <= all.length, AXUIElementCopyParameterizedAttributeValue(element, kAXStringForRangeParameterizedAttribute as CFString, AXValueCreate(.cfRange, &r)!, &v) == .success, let there = v as? String else { return true }
+        func bare(_ s: String) -> String { Self.alike(s).filter { !$0.isNewline } }
+        return bare(all.substring(with: NSRange(location: r.location, length: n))) == bare(there)
+    }
+    /// Takes dictated words out again, after the dictation has moved elsewhere. Only if they stand there exactly as they were written,
+    /// and only if that disturbs nobody. `space`: one was put before them. Nil: done, otherwise why they stay.
+    func takeOut(_ words: String, space: Bool) -> String? {
+        guard !isPage, stillExists, let all = text as NSString? else { return "the field is gone or shows no text" }
+        // The app or the user may have put new lines between them.
+        let parts = Self.alike(words).split(whereSeparator: \.isWhitespace).map { NSRegularExpression.escapedPattern(for: String($0)) }
+        guard !parts.isEmpty, let look = try? NSRegularExpression(pattern: (space ? "\\s?" : "") + parts.joined(separator: "\\s+")) else { return "no words" }
+        let found = look.matches(in: Self.alike(all as String), range: NSRange(location: 0, length: all.length)).map(\.range)
+        let here = cursor, r = found.count == 1 ? found.first : found.first { $0.location + $0.length == here?.location }
+        guard let r else { return found.isEmpty ? "the words have been changed" : "the words are there more than once" }
+        let rest = Self.squeezed(all.replacingCharacters(in: r, with: ""))
+        // What really got marked decides, as web fields count places in their own way.
+        func select(_ r: NSRange) -> Bool {
+            let ours = all.substring(with: r), n = Self.breaks(all, before: r.location), inside = Self.breaks(all, before: r.location + r.length) - n
+            var tries = [CFRange(location: r.location, length: r.length)], k = 0
+            if n + inside > 0 { tries.append(CFRange(location: r.location - n, length: r.length - inside)) }
+            while k < tries.count, k < 4 {
+                var want = tries[k], marked = ""; k += 1
+                guard let v = AXValueCreate(.cfRange, &want), AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, v) == .success else { return false }
+                for _ in 0..<12 {
+                    marked = Self.value(element, kAXSelectedTextAttribute) as? String ?? ""
+                    if Self.squeezed(marked) == Self.squeezed(ours) { return true }
+                    usleep(25_000)
+                }
+                let part = (Self.alike(all as String) as NSString).range(of: Self.alike(marked))
+                if k == tries.count, !marked.isEmpty, part.location != NSNotFound, part.location != r.location { tries.append(CFRange(location: want.location + r.location - part.location, length: want.length)) }
+            }
+            return false
+        }
+        func isOut(_ tries: Int) -> Bool { for _ in 0..<tries { if let now = text, Self.squeezed(now) == rest { return true }; usleep(25_000) }; return false }
+        func giveUp(_ why: String) -> String { if let here { _ = setCursor(here) }; return why }
+        // Browsers and Electron apps only take keys, and marking text there moves the cursor of the whole window.
+        guard placeNow != nil else {
+            guard select(r), AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, "" as CFString) == .success, isOut(16) else { return giveUp("the app does not allow it") }
+            return nil
+        }
+        guard !isFrontmost else { return "the cursor is elsewhere in this app" }
+        guard isFocusedInItsApp || isIdleInItsApp else { return "another field has the cursor there" }
+        var out = false, why = "the window does not answer"
+        guard BackgroundFocus.with(element, pid: pid, {
+            guard isFocusedInItsApp || (isIdleInItsApp && takeFocus()) else { return }
+            // Asked again right before the key: the user may just have come back.
+            // For Chrome, the end of a paragraph is the beginning of the next. Marked up to there, the break between them would go, too.
+            // So the last letter stays out and is deleted from its front.
+            let end = r.location + r.length, last = end < all.length && all.character(at: end) == 10 ? all.rangeOfComposedCharacterSequence(at: end - 1).length : 0
+            guard r.length > last, select(NSRange(location: r.location, length: r.length - last)), !isFrontmost, isFocusedInItsApp else { why = giveUp(why); return }
+            press(51); if last > 0 { press(117) }
+            out = isOut(40)
+            if !out { why = giveUp("the key did not arrive") }
+        }) else { return why }
+        return out ? nil : why
+    }
+    /// Empty fields often keep a line break.
+    private static func squeezed(_ s: String) -> String { alike(s).split(whereSeparator: \.isWhitespace).joined(separator: " ") }
     /// Many fields turn straight quotes into curly ones, or spaces into fixed ones.
     static func alike(_ s: String) -> String {
         String(s.map { "’‘".contains($0) ? "'" : "“”„«»".contains($0) ? "\"" : $0 == "\u{a0}" ? " " : $0 })

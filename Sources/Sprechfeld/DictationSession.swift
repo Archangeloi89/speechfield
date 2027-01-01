@@ -89,7 +89,7 @@ final class DictationSession: @unchecked Sendable {
     }
     private var failure: Error?
 
-    /// Carries the dictation over to another field, with everything said so far. The old field keeps its text.
+    /// Carries the dictation over to another field, with everything said so far. Once it has arrived there, it leaves the old field.
     /// False when this is the field already in use.
     func move(to f: FieldTarget) -> Bool {
         writer.sync {
@@ -101,9 +101,29 @@ final class DictationSession: @unchecked Sendable {
                 // Pressed once more, the shortcut has to end it in any case.
                 if started, !pressedBack, isOurs(f) { pressedBack = true; target = f; field = f; back(); return true }
             }
+            // Back again before anything was taken out there.
+            left.removeAll { CFEqual($0.field.element, f.element) }
+            if started, awaySince == nil, Self.hasWords(written + onScreen) { left.append((old, written + onScreen, ledBySpace)) }
             restart(in: f); log?("moved to \(f.appName)")
             return true
         }
+    }
+    /// Fields the dictation has moved away from, and what it wrote there.
+    private var left: [(field: FieldTarget, words: String, space: Bool)] = []      // writer queue
+    private var ledBySpace = false            // writer queue
+    /// All words stand in the new field, as far as it lets us look.
+    private var hasArrived: Bool {
+        guard started, outbox.isEmpty, awaySince == nil, let now = target?.text else { return false }
+        let mine = Set(Self.plain(written)), there = mine.intersection(Self.plain(now))
+        return !mine.isEmpty && there.count * 10 >= mine.count * 9
+    }
+    private func clearLeft() {
+        for l in left { let why = l.field.takeOut(l.words, space: l.space); log?("left \(l.field.appName): " + (why.map { "the words stay, " + $0 } ?? "the words are out")) }
+        left = []
+    }
+    private func opening(_ s: String, _ f: FieldTarget) -> String {
+        guard atStart else { return s }
+        ledBySpace = f.needsLeadingSpace; return ledBySpace ? " " + s : s
     }
     /// Everything said so far is written again, into this field. Except what the user has replaced.
     private func restart(in f: FieldTarget) {
@@ -160,6 +180,7 @@ final class DictationSession: @unchecked Sendable {
         if wasSent() { return finishSent() }
         watchForSent()
         deliver()
+        if !left.isEmpty, !cancelled, hasArrived { clearLeft() }
         writer.asyncAfter(deadline: .now() + .milliseconds(150)) { self.pump() }
     }
 
@@ -199,7 +220,9 @@ final class DictationSession: @unchecked Sendable {
         }
         // Remembered now, because the next look may come after the field has been emptied.
         if started { _ = holdsOurWords(t) }
+        let moved = !left.isEmpty && hasArrived
         returnWaiting = nil; t.pressReturn(returnFlags)
+        if moved { clearLeft() }
         // ⇧ or ⌥ only begin a new line.
         if returnFlags.isDisjoint(with: [.maskShift, .maskAlternate]) { returned = Date() }
         if !transcript.isEmpty { transcript += "\n" }
@@ -431,9 +454,7 @@ final class DictationSession: @unchecked Sendable {
             dropDoubleMark(target)
             // The guess would bring a second mark. It waits until its first word is certain.
             if outbox.isEmpty, hasOwnMark(target, before: guess) { return true }
-            var text = outbox + guess
-            if atStart, target.needsLeadingSpace { text = " " + text }
-            guard target.insert(text) else { return true }
+            guard target.insert(opening(outbox + guess, target)) else { return true }
             started = true; atStart = atStart && outbox.isEmpty; written += outbox; outbox = ""; onScreen = guess
             log?("shown: \(Self.quiet(onScreen))")
             // Where the words cannot be read back, they cannot be corrected safely either.
@@ -466,9 +487,7 @@ final class DictationSession: @unchecked Sendable {
         if let target, !outbox.isEmpty, !cancelled, awaySince == nil, !started || holdsOurWords(target) {
             if Self.live { dropDoubleMark(target); if outbox.isEmpty { state.waiting = 0; return publish() } }
             if atStart { outbox = Self.withoutStart(outbox); if outbox.isEmpty { state.waiting = 0; return publish() } }
-            var text = outbox
-            if atStart, target.needsLeadingSpace { text = " " + text }
-            if target.insert(text) {
+            if target.insert(opening(outbox, target)) {
                 started = true; atStart = false; written += outbox; outbox = ""
                 // Words after a new line: that Return did not send anything.
                 if let r = returned, Date().timeIntervalSince(r) > 2 { returned = nil }
@@ -485,6 +504,10 @@ final class DictationSession: @unchecked Sendable {
         let kept = transcribed && (isWritten ? state.lost : leaves || waited)
         guard cancelled || kept || (transcribed && (isWritten || failure != nil)) else { return false }
         let t = transcript.trimmingCharacters(in: .newlines), k = self.kept.trimmingCharacters(in: .whitespacesAndNewlines), f = failure, written = !cancelled && !kept && f == nil
+        if !left.isEmpty, written {
+            for _ in 0..<20 where !hasArrived && target?.text != nil { usleep(50_000) }
+            if hasArrived { clearLeft() }
+        }
         if kept { cancelled = true }
         if kept { log?("ended without its field, \(outbox.count) characters only in the history") }
         let last = !replaced

@@ -135,7 +135,7 @@ Speechfield is signed with a Developer ID and notarized by Apple. It opens at lo
 <summary><b>Dictating</b></summary>
 <br>
 
-- **Start and stop** with the same shortcut. Click into another field and press it there, and the dictation moves along.
+- **Start and stop** with the same shortcut. Click into another field and press it there, and the dictation moves along. Its words leave the old field, unless you have changed them or the app doesn’t allow it.
 - **Unfinished words** appear at once, with a soft glow, and may still change. In a pause, the full stop or question mark appears too. If you go on, it makes way for the rest of the sentence. The glow can be turned off in the gear menu.
 - **Return** waits for the last word and its full stop, then sends the message or begins the new line.
 - **Nothing interrupts you.** When a menu, a picture or another page takes the field away, Speechfield keeps listening. Your words wait. Click back into the field to go on, or into another one and press the shortcut. Stopped already? The shortcut always begins a new dictation.

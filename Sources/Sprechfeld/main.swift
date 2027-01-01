@@ -51,6 +51,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
     }
     if let m = args.firstIndex(of: "--move"), let pid = pid_t(args[m + 1]) {
         DispatchQueue.global().asyncAfter(deadline: .now() + (args.firstIndex(of: "--at").flatMap { Double(args[$0 + 1]) } ?? 7)) {
+            if FieldTarget.testFront != nil || args.contains("--moved-front") { FieldTarget.testFront = pid }
             if case .field(let f) = FieldTarget.current(pid: pid) { print("move: \(session.move(to: f)), again: \(session.move(to: f))") } else { print("move: no field") }
         }
     }
