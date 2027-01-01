@@ -137,6 +137,7 @@ struct PanelView: View {
                         Toggle("Update automatically", isOn: $updater.automatic)
                     }
                     Divider()
+                    Button("Report a problem…") { close(); Report.open(useFull: c.useFull) }
                     Button("Support my work…") { close(); thanks.support() }
                     Divider()
                     Button("Quit Speechfield") { NSApp.terminate(nil) }
@@ -150,7 +151,7 @@ struct PanelView: View {
 
     /// Everything the gear menu shows.
     private var gearState: [String] {
-        let on: [Bool] = [models.percent["full"] != nil, models.hasFull, c.canRemoveFull, c.glows, c.openAtLogin, updater.automatic, updater.isWorking, updater.waiting]
+        let on: [Bool] = [c.useFull, models.percent["full"] != nil, models.hasFull, c.canRemoveFull, c.glows, c.openAtLogin, updater.automatic, updater.isWorking, updater.waiting]
         let apps: [String] = access.apps.map { "\($0.id) \($0.name) \($0.allowed)" }
         let build: String = updater.available.map { String($0.build) } ?? ""
         return [c.shortcut.name, build, on.map { $0 ? "1" : "0" }.joined()] + c.extras.map(\.name) + apps

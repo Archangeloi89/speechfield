@@ -227,6 +227,10 @@ Newer models come with app updates, once they have been tested with Speechfield.
 - Microsoft Word does not reveal its text to other apps. Dictation works there, but words appear only once they are final, and Speechfield cannot learn from corrections or add the space before the first word.
 - Speech recognition makes mistakes. Read important text once more before you send it.
 
+## Something isn’t working?
+
+Choose **Report a problem…** in the gear menu. It opens a report on GitHub with your Speechfield build, macOS version, Mac, keyboard layout and speech model filled in. You read it before you submit it, and it never contains anything you dictated.
+
 ## Support my work
 
 Speechfield is free, and it stays free. If it saves you some typing, you can keep the work going: testing, new models, signed builds and what comes next.

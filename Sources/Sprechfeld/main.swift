@@ -360,6 +360,11 @@ if let i = CommandLine.arguments.firstIndex(of: "--refused") {
     }
     exit(0)
 }
+// Test mode: what "Report a problem…" opens. Nothing is opened.
+if CommandLine.arguments.contains("--report") {
+    let u = Report.page(useFull: true), back = URLComponents(url: u, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "body" }!.value!
+    print(u.absoluteString, "\n\n" + back, "\n\narrives unchanged:", back == Report.text(useFull: true), "| length:", u.absoluteString.count); exit(0)
+}
 // Test mode: how often the panel's menus are drawn again during a download. The window stays invisible.
 if CommandLine.arguments.contains("--redraws") {
     NSApplication.shared.setActivationPolicy(.prohibited)
