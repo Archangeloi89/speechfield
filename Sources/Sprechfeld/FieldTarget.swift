@@ -81,7 +81,8 @@ final class FieldTarget {
 
     /// Which field this is, also after the app has built it anew: the same kind of field on the same page. Claude shows its
     /// conversation in the page's address. Nil where an app says too little to be sure.
-    private(set) lazy var place: String? = {
+    private(set) lazy var place: String? = placeNow
+    var placeNow: String? {
         func text(_ e: AXUIElement, _ n: String) -> String { (Self.value(e, n) as? String) ?? (Self.value(e, n) as? [String])?.joined(separator: " ") ?? "" }
         let kind = [kAXRoleAttribute, "AXDOMIdentifier", kAXDescriptionAttribute, kAXTitleAttribute].map { text(element, $0) }
         var e = element
@@ -93,7 +94,7 @@ final class FieldTarget {
             return (kind + [u.host ?? "", u.path]).joined(separator: "|")
         }
         return nil
-    }()
+    }
 
     static let textRoles = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
 
@@ -293,6 +294,12 @@ final class FieldTarget {
     enum Correction { case done, later, no }
     /// Unfinished words are only shown where they can be read back, in the field with the cursor, while the user's hands are still.
     var takesGuesses: Bool { !isPage && !backgroundBlocked && isFrontmost && Self.handsAreStill && isFocusedInItsApp }
+    /// A click takes a moment to arrive in the other app, and marking text takes as long as the button is down. Whatever is written
+    /// or corrected meanwhile may hit the marked text.
+    static var mouseIsStill: Bool {
+        func since(_ t: CGEventType) -> Double { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: t) }
+        return testFront != nil || !CGEventSource.buttonState(.hidSystemState, button: .left) && since(.leftMouseDown) > 0.5 && since(.leftMouseUp) > 0.3
+    }
     private static var handsAreStill: Bool {
         testFront != nil || CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown) > 0.8 && CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .leftMouseDown) > 0.5
     }
@@ -312,6 +319,21 @@ final class FieldTarget {
     /// Address bars propose the rest of what is typed, and select it. It goes away with the next key.
     private func isCompletion(_ c: CFRange) -> Bool {
         c.length > 0 && c.location > 0 && Self.value(element, kAXRoleAttribute) as? String != kAXTextAreaRole && c.location + c.length == text?.utf16.count
+    }
+    /// The user has marked text, which the next word will replace: what stays in the field then.
+    var besidesMarked: String? {
+        guard let c = cursor, c.length > 0, !isCompletion(c), let all = text as NSString?, c.location >= 0, c.location + c.length <= all.length else { return nil }
+        return all.replacingCharacters(in: NSRange(location: c.location, length: c.length), with: "")
+    }
+    /// A click went into the middle of these words while they were being written. They go on at their end.
+    /// `alone`: nothing else is in the field.
+    func goBehind(_ words: String, alone: Bool) -> Bool {
+        guard !isPage, let c = cursor, c.length == 0, let all = text else { return false }
+        let now = Self.alike(all) as NSString, mine = Self.alike(words).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !mine.isEmpty, !alone || (now as String).trimmingCharacters(in: .whitespacesAndNewlines) == mine else { return false }
+        let r = now.range(of: mine, options: .backwards)
+        guard r.location != NSNotFound, c.location >= r.location, c.location < r.location + r.length else { return false }
+        return setCursor(CFRange(location: r.location + r.length, length: 0))
     }
     /// Many fields turn straight quotes into curly ones, or spaces into fixed ones.
     static func alike(_ s: String) -> String {

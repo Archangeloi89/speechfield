@@ -105,10 +105,10 @@ final class DictationSession: @unchecked Sendable {
             return true
         }
     }
-    /// Everything said so far is written again, into this field.
+    /// Everything said so far is written again, into this field. Except what the user has replaced.
     private func restart(in f: FieldTarget) {
         target = f; state.target = f.appName
-        outbox = transcript; started = false; written = ""; onScreen = ""; skip = 0; lastSeen = ""; returned = nil; markLeft = false; back()
+        outbox = String(transcript.dropFirst(replacedUpTo)); started = false; atStart = true; written = ""; onScreen = ""; skip = 0; lastSeen = ""; returned = nil; markLeft = false; back()
         remember(f)
     }
 
@@ -158,6 +158,7 @@ final class DictationSession: @unchecked Sendable {
         ticks += 1
         if awaySince != nil || ticks % 2 == 0 { look() }
         if wasSent() { return finishSent() }
+        watchForSent()
         deliver()
         writer.asyncAfter(deadline: .now() + .milliseconds(150)) { self.pump() }
     }
@@ -218,23 +219,79 @@ final class DictationSession: @unchecked Sendable {
         if case .field(let f) = FieldTarget.current(pid: old.pid), !CFEqual(f.element, old.element), started || !old.stillExists, isOurs(f) {
             target = f; field = f; log?("the field came back"); return back()
         }
-        if awaySince == nil { awaySince = Date(); nextRead = Date().addingTimeInterval(0.4); log?("the field is gone, still listening (last key \(Self.ago(.keyDown)), last click \(Self.ago(.leftMouseDown)), there: \(old.stillExists), \(Learner.words(old.text ?? "").count) of \(Learner.words(written).count) words)") }
+        let stays = staysEmpty(old)
+        if stays, returned == nil, returnWaiting == nil, Date().timeIntervalSince(ReturnKey.typed) < 3 { return startOver("the user has taken the words out") }
+        if awaySince == nil { awaySince = Date(); misses = 0; nextRead = Date().addingTimeInterval(0.4); log?("the field is gone, still listening (last key \(Self.ago(.keyDown)), last click \(Self.ago(.leftMouseDown)), there: \(old.stillExists), \(Learner.words(old.text ?? "").count) of \(Learner.words(written).count) words)") }
         let gone = Date().timeIntervalSince(awaySince!)
-        if gone > 1.2, !state.lost { state.lost = true }
+        // The cursor is still in the empty field: either the message was sent, or the user starts over. That shows in a moment.
+        if gone > (stays ? 6 : 1.2), !state.lost { state.lost = true }
         // A message sent with the mouse shows up on the page within a few seconds.
         guard started, !reading, !lastSeen.isEmpty, gone < 30 || wantsBack, Date() > nextRead, !FieldTarget.isInMenu(old.pid) else { return }
-        reading = true
-        let text = lastSeen, since = awaySince
-        DispatchQueue.global(qos: .userInitiated).async {
-            // First from the bottom, where a new message appears, then from the top as some apps order their page differently.
-            let found = [true, false].contains { Self.isMessage(text, on: ScreenText.read(pid: old.pid, seconds: 1.5, fields: false, fromEnd: $0)) }
-            self.writer.async {
-                self.reading = false; self.nextRead = Date().addingTimeInterval(gone < 5 ? 0.7 : 3)
-                guard self.awaySince == since, since != nil else { return }
-                if found { self.seenOnPage = true } else { self.comeBack() }
-            }
+        let since = awaySince
+        findOnPage(lastSeen, pid: old.pid, again: gone < 5 ? 0.7 : 3) { [self] found in
+            guard awaySince == since, since != nil else { return }
+            if found { seenOnPage = true; return }
+            misses += 1
+            guard misses > 1, returned == nil, returnWaiting == nil, staysEmpty(old) else { return comeBack() }
+            // A slow page may still show the message. Until the next word it counts.
+            mayBeSent = (lastSeen, Date()); startOver("the field was emptied")
         }
     }
+    private func findOnPage(_ text: String, pid: pid_t, again: Double, _ then: @escaping (Bool) -> Void) {
+        reading = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            // First from the bottom, where a new message appears, then from the top as some apps order their page differently.
+            let found = [true, false].contains { Self.isMessage(text, on: ScreenText.read(pid: pid, seconds: 1.5, fields: false, fromEnd: $0)) }
+            self.writer.async { self.reading = false; self.nextRead = Date().addingTimeInterval(again); then(found) }
+        }
+    }
+    private var misses = 0, mayBeSent: (text: String, since: Date)?      // writer queue
+    private func watchForSent() {
+        guard let m = mayBeSent else { return }
+        guard !started, !cancelled, let target, Date().timeIntervalSince(m.since) < 30 else { return mayBeSent = nil }
+        guard !reading, Date() > nextRead else { return }
+        findOnPage(m.text, pid: target.pid, again: 3) { [self] in if $0, mayBeSent != nil, !started { lastSeen = m.text; seenOnPage = true } }
+    }
+
+    /// Our words are gone, but the cursor still is in this very field, and nothing else came in their place, or the user is typing there.
+    private func staysEmpty(_ f: FieldTarget) -> Bool {
+        guard started, FieldTarget.front == f.pid, f.stillExists, f.isFocusedInItsApp, let now = f.text else { return false }
+        guard now.allSatisfy(\.isWhitespace) || now == before || Date().timeIntervalSince(ReturnKey.typed) < 3 else { return false }
+        return f.placeNow == place
+    }
+    /// The user has deleted or replaced what was written. It stays that way, and the dictation goes on with the next words.
+    private func startOver(_ why: String) {
+        if !onScreen.isEmpty { leave(why) }
+        forgetWritten(); started = false; back(); log?("starting over: \(why)")
+    }
+    private func forgetWritten() { replacedUpTo = max(0, transcript.count - outbox.count); written = ""; lastSeen = ""; atStart = true }
+    /// How much of the transcript the user has replaced. It stays in the history, but is never written again.
+    private var replacedUpTo = 0              // writer queue
+    private var kept: String { String(transcript.dropFirst(replacedUpTo)) }
+    /// The next words begin a text, so they bring neither a space nor a mark along.
+    private var atStart = true                // writer queue
+    private static func hasWords(_ s: String) -> Bool { !plain(s).isEmpty }
+
+    /// Looks where the user has clicked, before anything is written. False: nothing may be written now.
+    private func settle(_ target: FieldTarget) -> Bool {
+        guard !outbox.isEmpty || guess != onScreen else { return true }
+        if let rest = target.besidesMarked {
+            // The words that are being corrected stay as they are. Only new words replace what is marked, never a late full stop.
+            if !onScreen.isEmpty { leave("the user has marked text") }
+            skipWords(target)
+            if !Self.hasWords(outbox) { outbox = "" }
+            guard skip == 0, Self.hasWords(outbox + guess) else { return false }
+            let mine = Set(Self.plain(written).suffix(40))
+            if !mine.isEmpty, mine.intersection(Self.plain(rest)).count * 4 < mine.count { forgetWritten(); log?("the marked words are replaced") }
+            atStart = true; markLeft = false
+        } else if started {
+            // Whoever clicks into the field during the first sentence only wants to be in it.
+            let first = !written.contains { ".!?…。！？".contains($0) }
+            if first && target.goBehind(written + onScreen, alone: true) || Self.hasWords(onScreen) && target.goBehind(onScreen, alone: false) { log?("the cursor is behind the words again") }
+        }
+        return true
+    }
+    private static func withoutStart(_ s: String) -> String { String(s.drop { $0.isWhitespace || WordCommitter.isMark($0) }) }
     /// Which came just before tells whether the message was sent with a key or with a click.
     private static func ago(_ t: CGEventType) -> String { String(format: "%.1f s", CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: t)) }
     private func back() { awaySince = nil; clickedAt = nil; seenOnPage = false; state.lost = false }
@@ -279,6 +336,7 @@ final class DictationSession: @unchecked Sendable {
     /// Only real signs count: Return was pressed, or the words left the field and now stand on the page.
     /// A field that is merely gone proves nothing.
     private func wasSent() -> Bool {
+        if seenOnPage { return true }
         guard started, let target else { return false }
         if let r = returned {
             // Return, and then the cursor left the field: sent, even where the page keeps showing the question.
@@ -286,7 +344,7 @@ final class DictationSession: @unchecked Sendable {
             if awaySince != nil { return true }
             if Date().timeIntervalSince(r) > 6 { returned = nil }
         }
-        return seenOnPage
+        return false
     }
 
     /// How a dictation ended that nobody stopped. Main thread.
@@ -297,10 +355,10 @@ final class DictationSession: @unchecked Sendable {
     private func finishSent() {
         cancelled = true; audio.finish(); log?("sent, dictation ended")
         let byKey = returned != nil
-        let t = (transcript + onScreen).trimmingCharacters(in: .newlines), seen = lastSeen, b = before
+        let t = (transcript + onScreen).trimmingCharacters(in: .newlines), k = kept + onScreen, seen = lastSeen, b = before
         DispatchQueue.main.async {
             Vocabulary.shared.see("")
-            if Learner.shared.enabled, !seen.isEmpty { Learner.shared.learn(transcript: t, before: b, after: seen) }
+            if Learner.shared.enabled, !seen.isEmpty { Learner.shared.learn(transcript: k, before: b, after: seen) }
             self.ending = byKey ? .returnKey : .page
             self.onEnd?(t, nil)
         }
@@ -326,7 +384,7 @@ final class DictationSession: @unchecked Sendable {
     /// The unfinished words stay as they are: the user has gone on typing there, or the field does not let us look.
     private func leave(_ why: String) {
         if onScreen.allSatisfy(WordCommitter.isMark) { markLeft = true } else { skip += Learner.words(onScreen).count }
-        written += onScreen; onScreen = ""; log?("left as it is: \(why)")
+        written += onScreen; onScreen = ""; atStart = false; log?("left as it is: \(why)")
     }
     private func hasOwnMark(_ target: FieldTarget, before text: String) -> Bool {
         guard started, let c = text.first, WordCommitter.isMark(c), let last = written.last, !WordCommitter.isMark(last),
@@ -365,6 +423,8 @@ final class DictationSession: @unchecked Sendable {
     /// True when there is nothing left to do for the usual way of writing.
     private func deliverLive(_ target: FieldTarget) -> Bool {
         giveWay(target); skipWords(target)
+        if atStart { outbox = Self.withoutStart(outbox) }
+        let guess = atStart && outbox.isEmpty ? Self.withoutStart(self.guess) : self.guess
         let mayGuess = takesGuesses && skip == 0 && !transcribed && returnWaiting == nil && Date().timeIntervalSince(startTime) > 0.6 && target.takesGuesses
         if onScreen.isEmpty {
             guard mayGuess, !guess.isEmpty else { return outbox.isEmpty }
@@ -372,9 +432,9 @@ final class DictationSession: @unchecked Sendable {
             // The guess would bring a second mark. It waits until its first word is certain.
             if outbox.isEmpty, hasOwnMark(target, before: guess) { return true }
             var text = outbox + guess
-            if !started, target.needsLeadingSpace { text = " " + text }
+            if atStart, target.needsLeadingSpace { text = " " + text }
             guard target.insert(text) else { return true }
-            started = true; written += outbox; outbox = ""; onScreen = guess
+            started = true; atStart = atStart && outbox.isEmpty; written += outbox; outbox = ""; onScreen = guess
             log?("shown: \(Self.quiet(onScreen))")
             // Where the words cannot be read back, they cannot be corrected safely either.
             if !target.ends(with: onScreen, within: 0.6) { takesGuesses = false; leave("cannot be read back") }
@@ -388,9 +448,10 @@ final class DictationSession: @unchecked Sendable {
         switch target.correct(onScreen, to: next) {
         case .done:
             log?("corrected: \(Self.quiet(onScreen)) → \(Self.quiet(next))"); triedBack = (0, .distantPast)
+            if !outbox.isEmpty { atStart = false }
             written += outbox; onScreen = String(next.dropFirst(outbox.count)); outbox = ""
             // It was nothing after all, so the field is as empty as before.
-            if written.isEmpty, onScreen.isEmpty { started = false; lastSeen = "" }
+            if written.isEmpty, onScreen.isEmpty { started = false; atStart = true; lastSeen = "" }
         case .later: triedBack = (triedBack.0 + 1, Date())
         case .no: leave("the text or the cursor has changed"); skipWords(target); return outbox.isEmpty
         }
@@ -399,13 +460,16 @@ final class DictationSession: @unchecked Sendable {
 
     private func deliver() {
         if discards { outbox = ""; guess = "" }
+        if let target, !cancelled, awaySince == nil, returnWaiting == nil, FieldTarget.front == target.pid, !FieldTarget.mouseIsStill { return }
+        if let target, !cancelled, awaySince == nil, !started || holdsOurWords(target), !settle(target) { state.waiting = outbox.count; return publish() }
         if Self.live, let target, !cancelled, awaySince == nil, !started || holdsOurWords(target), deliverLive(target) { state.waiting = outbox.count; publish(); return }
         if let target, !outbox.isEmpty, !cancelled, awaySince == nil, !started || holdsOurWords(target) {
             if Self.live { dropDoubleMark(target); if outbox.isEmpty { state.waiting = 0; return publish() } }
+            if atStart { outbox = Self.withoutStart(outbox); if outbox.isEmpty { state.waiting = 0; return publish() } }
             var text = outbox
-            if !started, target.needsLeadingSpace { text = " " + text }
+            if atStart, target.needsLeadingSpace { text = " " + text }
             if target.insert(text) {
-                started = true; written += outbox; outbox = ""
+                started = true; atStart = false; written += outbox; outbox = ""
                 // Words after a new line: that Return did not send anything.
                 if let r = returned, Date().timeIntervalSince(r) > 2 { returned = nil }
                 log?("inserted via \(target.lastMethod)")
@@ -420,7 +484,7 @@ final class DictationSession: @unchecked Sendable {
         let waited = (state.lost || target == nil) && min(Date().timeIntervalSince(transcribedAt), Date().timeIntervalSince(awaySince ?? .distantPast)) > 10
         let kept = transcribed && (isWritten ? state.lost : leaves || waited)
         guard cancelled || kept || (transcribed && (isWritten || failure != nil)) else { return false }
-        let t = transcript.trimmingCharacters(in: .newlines), f = failure, written = !cancelled && !kept && f == nil
+        let t = transcript.trimmingCharacters(in: .newlines), k = self.kept.trimmingCharacters(in: .whitespacesAndNewlines), f = failure, written = !cancelled && !kept && f == nil
         if kept { cancelled = true }
         if kept { log?("ended without its field, \(outbox.count) characters only in the history") }
         let last = !replaced
@@ -428,7 +492,7 @@ final class DictationSession: @unchecked Sendable {
             if kept { self.ending = .kept }
             // The next dictation has already read the screen and is being listened to.
             if last { Vocabulary.shared.see("") }
-            if last, written, let field = self.field { Learner.shared.watch(field, transcript: t, before: self.before) }
+            if last, written, let field = self.field { Learner.shared.watch(field, transcript: k, before: self.before) }
             self.onEnd?(t, f)
         }
         return true

@@ -57,6 +57,8 @@ if let i = CommandLine.arguments.firstIndex(of: "--simulate") {
     for c in args.indices where args[c] == "--click" || args[c] == "--leave" {
         DispatchQueue.global().asyncAfter(deadline: .now() + Double(args[c + 1])!) { print(args[c]); args[c] == "--click" ? session.clicked() : session.stopForGood() }
     }
+    // The user types, deletes or pastes something at that moment.
+    if let k = args.firstIndex(of: "--typed"), let at = Double(args[k + 1]) { DispatchQueue.global().asyncAfter(deadline: .now() + at) { ReturnKey.typed = Date() } }
     if let r = args.firstIndex(of: "--return"), let at = Double(args[r + 1]) {
         DispatchQueue.global().asyncAfter(deadline: .now() + at) { print("Return pressed"); session.returnPressed(held: true, args.contains("--shift") ? .maskShift : []) }
     }

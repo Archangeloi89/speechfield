@@ -1,9 +1,21 @@
 import AppKit
 
 /// Holds back Return in the app being dictated into, just long enough to write the last words and full stop.
-/// Exists only while a dictation runs, looks at no other key, and lives on its own thread so typing never lags.
+/// Exists only while a dictation runs and lives on its own thread so typing never lags. Of other keys it only notes when one
+/// that changes text was pressed, never which one.
 final class ReturnKey: @unchecked Sendable {
     static let ownEvent: Int64 = 0x5350_4648
+    private static let noted = NSLock()
+    nonisolated(unsafe) private static var _typed = Date.distantPast
+    /// When the user last typed, deleted, cut or pasted something, however that key was made: by a keyboard, a mouse or a remote.
+    static var typed: Date { get { noted.withLock { _typed } } set { noted.withLock { _typed = newValue } } }
+    private static func note(_ e: CGEvent) {
+        let key = e.getIntegerValueField(.keyboardEventKeycode), command = e.flags.contains(.maskCommand)
+        // Return may have sent the message, ⌘ with most keys leads somewhere else. ⌘ with X, V, Z and the delete keys changes the text.
+        guard ![36, 76].contains(key), !e.flags.contains(.maskControl), !command || [7, 9, 6, 51, 117].contains(key),
+              e.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) else { return }
+        typed = Date()
+    }
     private let lock = NSLock()
     private var _pid: pid_t?
     /// The app whose Return belongs to the dictation.
@@ -42,6 +54,7 @@ final class ReturnKey: @unchecked Sendable {
     /// True swallows the key.
     private func handle(_ type: CGEventType, _ e: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { if let tap { CGEvent.tapEnable(tap: tap, enable: true) }; return false }
+        Self.note(e)
         guard keys.contains(e.getIntegerValueField(.keyboardEventKeycode)),
               e.getIntegerValueField(.eventSourceUserData) != Self.ownEvent,
               // ⇧ and ⌥ make a new line in chat apps, ⌘ often sends.
