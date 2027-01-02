@@ -247,6 +247,8 @@ Without money: tell a friend, or [tell me what’s missing](https://github.com/A
 
 `scripts/build-runtime.sh` builds the speech runtime and `scripts/build-app.sh` the app. Signing needs your own certificate. `scripts/release.sh` makes a release.
 
+Want to send a fix or a change? Please read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+
 ## License
 
 Speechfield is free to use, also at work. The source is available, but it is not open source: see [LICENSE](LICENSE). The models and libraries belong to their makers and keep [their own licenses](THIRD-PARTY.md).
